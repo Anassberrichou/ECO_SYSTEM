@@ -113,6 +113,7 @@ model StoreSettings {
 
   // WhatsApp Message Templates (Stored as JSON structure)
   whatsappTemplates   Json?
+  extraConfig         Json?
 
   updatedAt           DateTime @updatedAt
 }
@@ -167,6 +168,9 @@ model Lead {
   agentUserId      String?
   assignedAgent    User?     @relation("AgentLeads", fields: [agentUserId], references: [id], onDelete: SetNull)
   confirmation     String?   // "Nouveau", "Appel en cours", "Validé", "Annulé"
+  isDuplicate      Boolean   @default(false)
+  duplicateOfId    String?
+  duplicateReason  String?
   convertedOrderId String?
   orderCode        String?
   createdAt        DateTime  @default(now())

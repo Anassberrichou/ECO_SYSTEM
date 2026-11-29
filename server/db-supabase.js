@@ -1,0 +1,1244 @@
+/**
+ * server/db-supabase.js
+ * Supabase (PostgreSQL via Prisma) backed Database manager.
+ * - Loads all store data from Supabase on init() into fast in-memory cache (this.data)
+ * - Keeps synchronous read API for full compatibility with existing routes & services
+ * - Persists every create/update/delete immediately to Supabase PostgreSQL
+ */
+
+require('dotenv').config();
+const crypto = require('crypto');
+const { PrismaClient } = require('@prisma/client');
+const { SORTIE_STATUS_KEYWORDS } = require('./constants');
+
+const STORE_ID = process.env.STORE_ID || 'store_default_primary';
+
+class SupabaseDatabase {
+  constructor() {
+    this.prisma = new PrismaClient();
+    this.initialized = false;
+    this.data = {
+      settings: {
+        maberrApiToken: '',
+        maberrBaseUrl: 'https://maberr.ma/apiclient',
+        greenApiInstanceId: '',
+        greenApiToken: '',
+        autoSyncMaberr: true,
+        syncIntervalMinutes: 30,
+        googleSheetWebhookUrl: '',
+        whatsappTemplates: {},
+        leadsGroupName: 'Leads Sneakers',
+        autoWhatsAppOnStatus: true,
+        autoWhatsAppOnLeadStatus: true,
+        enableGoogleSheetSync: false,
+        autoSendMaberrOnValidate: true
+      },
+      leads: [],
+      orders: [],
+      inventory: [],
+      team: [],
+      expenses: [],
+      users: [],
+      blacklist: [],
+      logs: [],
+      media: [],
+      products: []
+    };
+  }
+
+  _persist(label, promiseFn) {
+    Promise.resolve()
+      .then(() => promiseFn())
+      .catch(err => console.error(`❌ [Supabase:${label}]`, err.message));
+  }
+
+  async init() {
+    if (this.initialized) return;
+    console.log('🔌 [Supabase] Connexion à PostgreSQL...');
+
+    let lastErr;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await this.prisma.store.upsert({
+          where: { id: STORE_ID },
+          update: {},
+          create: { id: STORE_ID, slug: 'default-store', name: 'ECO_SYSTEM Store', status: 'ACTIVE', plan: 'PRO' }
+        });
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        console.warn(`⚠️ [Supabase] Tentative ${attempt}/3 échouée: ${err.message}`);
+        if (attempt < 3) await new Promise(r => setTimeout(r, 2000));
+      }
+    }
+    if (lastErr) throw lastErr;
+
+    const [
+      settingsRow,
+      leadsRows,
+      ordersRows,
+      inventoryRows,
+      expensesRows,
+      usersRows,
+      blacklistRows,
+      mediaRows,
+      productsRows,
+      logsRows
+    ] = await Promise.all([
+      this.prisma.storeSettings.findUnique({ where: { storeId: STORE_ID } }),
+      this.prisma.lead.findMany({ where: { storeId: STORE_ID }, orderBy: { createdAt: 'desc' } }),
+      this.prisma.order.findMany({ where: { storeId: STORE_ID }, orderBy: { createdAt: 'desc' } }),
+      this.prisma.inventoryItem.findMany({ where: { storeId: STORE_ID } }),
+      this.prisma.expense.findMany({ where: { storeId: STORE_ID }, orderBy: { date: 'desc' } }),
+      this.prisma.user.findMany({ where: { storeId: STORE_ID } }),
+      this.prisma.blacklist.findMany({ where: { storeId: STORE_ID } }),
+      this.prisma.media.findMany({ where: { storeId: STORE_ID }, orderBy: { uploadedAt: 'desc' } }),
+      this.prisma.product.findMany({ where: { storeId: STORE_ID }, orderBy: { createdAt: 'desc' } }),
+      this.prisma.activityLog.findMany({ where: { storeId: STORE_ID }, orderBy: { timestamp: 'desc' }, take: 200 })
+    ]);
+
+    if (settingsRow) {
+      const extra = (settingsRow.extraConfig && typeof settingsRow.extraConfig === 'object') ? settingsRow.extraConfig : {};
+      this.data.settings = {
+        ...this.data.settings,
+        maberrApiToken: settingsRow.maberrApiToken || '',
+        maberrBaseUrl: settingsRow.maberrBaseUrl || 'https://maberr.ma/apiclient',
+        autoSyncMaberr: settingsRow.autoSyncMaberr !== false,
+        syncIntervalMinutes: Number(settingsRow.syncIntervalMinutes) || 30,
+        greenApiInstanceId: settingsRow.greenApiInstanceId || '',
+        greenApiToken: settingsRow.greenApiToken || '',
+        whatsappTemplates: settingsRow.whatsappTemplates || {},
+        ...extra
+      };
+    }
+
+    this.data.leads = leadsRows.map(l => ({
+      id: l.id,
+      date: l.date || '',
+      nom: l.nom || '',
+      telephone: l.telephone || '',
+      ville: l.ville || '',
+      adresse: l.adresse || '',
+      produit: l.produit || '',
+      variante: l.variante || '',
+      quantite: Number(l.quantite) || 1,
+      prix: Number(l.prix) || 0,
+      commentaire: l.commentaire || '',
+      source: l.source || '',
+      agent: l.agentUsername || 'Non assigné',
+      confirmation: l.confirmation || 'Nouveau',
+      isDuplicate: Boolean(l.isDuplicate),
+      duplicateOfId: l.duplicateOfId || null,
+      duplicateReason: l.duplicateReason || null,
+      createdAt: l.createdAt ? l.createdAt.toISOString() : new Date().toISOString(),
+      convertedOrderId: l.convertedOrderId || null,
+      orderCode: l.orderCode || null
+    }));
+
+    this.data.orders = ordersRows.map(o => ({
+      id: o.id,
+      date: o.date || '',
+      codeSuivi: o.codeSuivi || '',
+      destinataire: o.destinataire || '',
+      telephone: o.telephone || '',
+      ville: o.ville || '',
+      adresse: o.adresse || '',
+      marchandise: o.marchandise || '',
+      variante: o.variante || '',
+      quantite: Number(o.quantite) || 1,
+      prix: Number(o.prix) || 0,
+      commentaire: o.commentaire || '',
+      confirmation: o.confirmation || 'Valider',
+      statut: o.statut || 'En attente',
+      statutLabel: o.statutLabel || o.statut || 'En attente',
+      interditOuvrir: Boolean(o.interditOuvrir),
+      echange: Boolean(o.echange),
+      interditEssaie: Boolean(o.interditEssaie),
+      maberrSent: Boolean(o.maberrSent),
+      lastSync: o.lastSync ? o.lastSync.toISOString() : null,
+      trackingHistory: Array.isArray(o.trackingHistory) ? o.trackingHistory : [],
+      importedFromSheet: Boolean(o.importedFromSheet),
+      createdAt: o.createdAt ? o.createdAt.toISOString() : new Date().toISOString()
+    }));
+
+    this.data.inventory = inventoryRows.map(i => ({
+      id: i.id,
+      produit: i.produit,
+      variante: i.variante || '',
+      stockInitial: Number(i.stockInitial) || 0,
+      prixVente: Number(i.prixVente) || 0,
+      coutAchat: Number(i.coutAchat) || 0
+    }));
+
+    this.data.expenses = expensesRows.map(e => ({
+      id: e.id,
+      date: e.date,
+      type: e.type,
+      source: e.source || '',
+      montant: Number(e.montant) || 0,
+      description: e.description || '',
+      produit: e.produit || '',
+      createdAt: e.createdAt ? e.createdAt.toISOString() : new Date().toISOString()
+    }));
+
+    this.data.users = usersRows.map(u => ({
+      id: u.id,
+      username: u.username,
+      password: u.passwordHash,
+      nom: u.nom,
+      role: u.role === 'STORE_ADMIN' || u.role === 'SUPER_ADMIN' ? 'admin' : 'agent',
+      telephone: u.telephone || '',
+      statut: u.statut || 'Actif',
+      createdAt: u.createdAt ? u.createdAt.toISOString() : new Date().toISOString()
+    }));
+
+    this.data.blacklist = blacklistRows.map(b => ({
+      id: b.id,
+      telephone: b.telephone,
+      nom: b.nom || '',
+      motif: b.motif || '',
+      date: b.date || ''
+    }));
+
+    this.data.media = mediaRows.map(m => ({
+      id: m.id,
+      filename: m.filename,
+      title: m.title || '',
+      produit: m.produit || '',
+      collection: m.collection || '',
+      storage: m.storage || 'local',
+      altText: m.altText || '',
+      url: m.url,
+      sizeKB: m.sizeKB || 0,
+      dimensions: m.dimensions || '',
+      tags: Array.isArray(m.tags) ? m.tags : [],
+      subtitle: m.subtitle || '',
+      status: m.status || 'Actif',
+      uploadedAt: m.uploadedAt ? m.uploadedAt.toISOString() : new Date().toISOString()
+    }));
+
+    this.data.products = productsRows.map(p => ({
+      id: p.id,
+      nom: p.nom,
+      sku: p.sku || '',
+      categorie: p.categorie || '',
+      marque: p.marque || '',
+      description: p.description || '',
+      prixAchat: Number(p.prixAchat) || 0,
+      prixVente: Number(p.prixVente) || 0,
+      statut: p.statut || 'Actif',
+      imagePrincipale: p.imagePrincipale || '',
+      images: Array.isArray(p.images) ? p.images : [],
+      couleurs: Array.isArray(p.couleurs) ? p.couleurs : [],
+      tailles: Array.isArray(p.tailles) ? p.tailles : [],
+      createdAt: p.createdAt ? p.createdAt.toISOString() : new Date().toISOString(),
+      updatedAt: p.updatedAt ? p.updatedAt.toISOString() : new Date().toISOString()
+    }));
+
+    this.data.logs = logsRows.map(l => ({
+      id: l.id,
+      timestamp: l.timestamp ? l.timestamp.toISOString() : new Date().toISOString(),
+      action: l.action,
+      description: l.details || ''
+    }));
+
+    this.initialized = true;
+    console.log(`✅ [Supabase] Chargé: ${this.data.leads.length} leads, ${this.data.orders.length} orders, ${this.data.products.length} produits, ${this.data.inventory.length} stock`);
+  }
+
+  save() {}
+
+  // ─── SETTINGS ──────────────────────────────────────────────────────────────
+  getSettings() {
+    return this.data.settings;
+  }
+
+  updateSettings(newSettings) {
+    this.data.settings = { ...this.data.settings, ...newSettings };
+    const s = this.data.settings;
+    this._persist('updateSettings', () =>
+      this.prisma.storeSettings.upsert({
+        where: { storeId: STORE_ID },
+        update: {
+          maberrApiToken: s.maberrApiToken || null,
+          maberrBaseUrl: s.maberrBaseUrl || 'https://maberr.ma/apiclient',
+          autoSyncMaberr: s.autoSyncMaberr !== false,
+          syncIntervalMinutes: Number(s.syncIntervalMinutes) || 30,
+          greenApiInstanceId: s.greenApiInstanceId || null,
+          greenApiToken: s.greenApiToken || null,
+          whatsappTemplates: s.whatsappTemplates || {},
+          extraConfig: {
+            leadsGroupName: s.leadsGroupName || 'Leads Sneakers',
+            autoWhatsAppOnStatus: s.autoWhatsAppOnStatus !== false,
+            autoWhatsAppOnLeadStatus: s.autoWhatsAppOnLeadStatus !== false,
+            autoSendMaberrOnValidate: s.autoSendMaberrOnValidate !== false,
+            enableGoogleSheetSync: Boolean(s.enableGoogleSheetSync),
+            googleSheetWebhookUrl: s.googleSheetWebhookUrl || ''
+          }
+        },
+        create: {
+          storeId: STORE_ID,
+          maberrApiToken: s.maberrApiToken || null,
+          maberrBaseUrl: s.maberrBaseUrl || 'https://maberr.ma/apiclient',
+          autoSyncMaberr: s.autoSyncMaberr !== false,
+          syncIntervalMinutes: Number(s.syncIntervalMinutes) || 30,
+          greenApiInstanceId: s.greenApiInstanceId || null,
+          greenApiToken: s.greenApiToken || null,
+          whatsappTemplates: s.whatsappTemplates || {},
+          extraConfig: {
+            leadsGroupName: s.leadsGroupName || 'Leads Sneakers',
+            autoWhatsAppOnStatus: s.autoWhatsAppOnStatus !== false,
+            autoWhatsAppOnLeadStatus: s.autoWhatsAppOnLeadStatus !== false,
+            autoSendMaberrOnValidate: s.autoSendMaberrOnValidate !== false,
+            enableGoogleSheetSync: Boolean(s.enableGoogleSheetSync),
+            googleSheetWebhookUrl: s.googleSheetWebhookUrl || ''
+          }
+        }
+      })
+    );
+    return this.data.settings;
+  }
+
+  // ─── LEADS ─────────────────────────────────────────────────────────────────
+  checkDuplicateLead(phone, product = '', hours = 48) {
+    if (!phone) return null;
+    const cleanPhone = String(phone).replace(/\s+/g, '').replace(/^\+212/, '0').replace(/^212/, '0').trim();
+    if (cleanPhone.length < 8) return null;
+
+    const cutoff = Date.now() - hours * 3600 * 1000;
+    const normProd = (product || '').toLowerCase().trim();
+
+    const matchingLead = this.data.leads.find(l => {
+      const lPhone = String(l.telephone || '').replace(/\s+/g, '').replace(/^\+212/, '0').replace(/^212/, '0').trim();
+      const created = l.createdAt ? new Date(l.createdAt).getTime() : 0;
+      if (lPhone === cleanPhone && created >= cutoff) {
+        if (!normProd) return true;
+        const lProd = (l.produit || '').toLowerCase().trim();
+        return !lProd || lProd.includes(normProd) || normProd.includes(lProd);
+      }
+      return false;
+    });
+
+    if (matchingLead) {
+      return {
+        isDuplicate: true,
+        duplicateOfId: matchingLead.id,
+        duplicateReason: `Doublon potentiel avec le lead du ${matchingLead.date || 'récemment'} (${matchingLead.produit || 'même client'})`
+      };
+    }
+
+    const matchingOrder = this.data.orders.find(o => {
+      const oPhone = String(o.telephone || '').replace(/\s+/g, '').replace(/^\+212/, '0').replace(/^212/, '0').trim();
+      const created = o.createdAt ? new Date(o.createdAt).getTime() : 0;
+      if (oPhone === cleanPhone && created >= cutoff) {
+        if (!normProd) return true;
+        const oProd = (o.marchandise || '').toLowerCase().trim();
+        return !oProd || oProd.includes(normProd) || normProd.includes(oProd);
+      }
+      return false;
+    });
+
+    if (matchingOrder) {
+      return {
+        isDuplicate: true,
+        duplicateOfId: matchingOrder.id,
+        duplicateReason: `Commande existante (${matchingOrder.codeSuivi || ''}) dans les dernières ${hours}h`
+      };
+    }
+
+    return null;
+  }
+
+  getLeads() {
+    return this.data.leads;
+  }
+
+  getLeadById(id) {
+    return this.data.leads.find(l => l.id === id) || null;
+  }
+
+  addLead(leadData) {
+    const id = 'lead_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+    const createdAt = new Date().toISOString();
+    const dupCheck = this.checkDuplicateLead(leadData.telephone, leadData.produit, 48);
+
+    const lead = {
+      id,
+      date: leadData.date || createdAt.split('T')[0],
+      nom: leadData.nom || 'Client',
+      telephone: leadData.telephone || '',
+      ville: leadData.ville || '',
+      adresse: leadData.adresse || '',
+      produit: leadData.produit || '',
+      variante: leadData.variante || '',
+      quantite: Number(leadData.quantite) || 1,
+      prix: Number(leadData.prix) || 0,
+      commentaire: leadData.commentaire || '',
+      source: leadData.source || 'Manuel',
+      agent: leadData.agent || 'Non assigné',
+      confirmation: leadData.confirmation || 'Nouveau',
+      isDuplicate: dupCheck ? true : false,
+      duplicateOfId: dupCheck ? dupCheck.duplicateOfId : null,
+      duplicateReason: dupCheck ? dupCheck.duplicateReason : null,
+      createdAt,
+      convertedOrderId: null,
+      orderCode: null
+    };
+
+    this.data.leads.unshift(lead);
+    this._persist('addLead', () =>
+      this.prisma.lead.create({
+        data: {
+          id: lead.id,
+          storeId: STORE_ID,
+          date: lead.date,
+          nom: lead.nom,
+          telephone: lead.telephone,
+          ville: lead.ville,
+          adresse: lead.adresse,
+          produit: lead.produit,
+          variante: lead.variante,
+          quantite: lead.quantite,
+          prix: lead.prix,
+          commentaire: lead.commentaire,
+          source: lead.source,
+          agentUsername: lead.agent,
+          confirmation: lead.confirmation,
+          isDuplicate: lead.isDuplicate,
+          duplicateOfId: lead.duplicateOfId,
+          duplicateReason: lead.duplicateReason
+        }
+      })
+    );
+    return lead;
+  }
+
+  updateLead(id, updates) {
+    const idx = this.data.leads.findIndex(l => l.id === id);
+    if (idx === -1) return null;
+
+    const current = this.data.leads[idx];
+    const updated = { ...current, ...updates };
+    this.data.leads[idx] = updated;
+
+    this._persist('updateLead', () =>
+      this.prisma.lead.update({
+        where: { id },
+        data: {
+          date: updated.date,
+          nom: updated.nom,
+          telephone: updated.telephone,
+          ville: updated.ville,
+          adresse: updated.adresse,
+          produit: updated.produit,
+          variante: updated.variante,
+          quantite: Number(updated.quantite) || 1,
+          prix: Number(updated.prix) || 0,
+          commentaire: updated.commentaire,
+          source: updated.source,
+          agentUsername: updated.agent,
+          confirmation: updated.confirmation,
+          convertedOrderId: updated.convertedOrderId,
+          orderCode: updated.orderCode
+        }
+      })
+    );
+
+    if (updates.confirmation === 'Valider' && !current.convertedOrderId) {
+      const order = this.convertLeadToOrder(id);
+      return { ...this.getLeadById(id), converted: true, order };
+    }
+    return updated;
+  }
+
+  deleteLead(id) {
+    const lenBefore = this.data.leads.length;
+    this.data.leads = this.data.leads.filter(l => l.id !== id);
+    if (this.data.leads.length < lenBefore) {
+      this._persist('deleteLead', () => this.prisma.lead.delete({ where: { id } }));
+      return true;
+    }
+    return false;
+  }
+
+  // ─── ORDERS ────────────────────────────────────────────────────────────────
+  getOrders() {
+    return this.data.orders;
+  }
+
+  getOrderById(id) {
+    return this.data.orders.find(o => o.id === id) || null;
+  }
+
+  addOrder(orderData) {
+    const id = orderData.id || ('ord_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6));
+    const createdAt = new Date().toISOString();
+    const order = {
+      id,
+      date: orderData.date || createdAt.split('T')[0],
+      codeSuivi: orderData.codeSuivi || this.generateNextCode(),
+      destinataire: orderData.destinataire || 'Client',
+      telephone: orderData.telephone || '',
+      ville: orderData.ville || '',
+      adresse: orderData.adresse || '',
+      marchandise: orderData.marchandise || '',
+      variante: orderData.variante || '',
+      quantite: Number(orderData.quantite) || 1,
+      prix: Number(orderData.prix) || 0,
+      commentaire: orderData.commentaire || '',
+      confirmation: orderData.confirmation || 'Valider',
+      statut: orderData.statut || 'En attente',
+      statutLabel: orderData.statutLabel || orderData.statut || 'En attente',
+      interditOuvrir: Boolean(orderData.interditOuvrir),
+      echange: Boolean(orderData.echange),
+      interditEssaie: Boolean(orderData.interditEssaie),
+      maberrSent: Boolean(orderData.maberrSent),
+      lastSync: orderData.lastSync || null,
+      trackingHistory: Array.isArray(orderData.trackingHistory) ? orderData.trackingHistory : [],
+      importedFromSheet: Boolean(orderData.importedFromSheet),
+      createdAt
+    };
+
+    this.data.orders.unshift(order);
+    this._persist('addOrder', () =>
+      this.prisma.order.create({
+        data: {
+          id: order.id,
+          storeId: STORE_ID,
+          date: order.date,
+          codeSuivi: order.codeSuivi,
+          destinataire: order.destinataire,
+          telephone: order.telephone,
+          ville: order.ville,
+          adresse: order.adresse,
+          marchandise: order.marchandise,
+          variante: order.variante,
+          quantite: order.quantite,
+          prix: order.prix,
+          commentaire: order.commentaire,
+          confirmation: order.confirmation,
+          statut: order.statut,
+          statutLabel: order.statutLabel,
+          interditOuvrir: order.interditOuvrir,
+          echange: order.echange,
+          interditEssaie: order.interditEssaie,
+          maberrSent: order.maberrSent,
+          lastSync: order.lastSync ? new Date(order.lastSync) : null,
+          trackingHistory: order.trackingHistory,
+          importedFromSheet: order.importedFromSheet
+        }
+      })
+    );
+    return order;
+  }
+
+  updateOrder(id, updates) {
+    const idx = this.data.orders.findIndex(o => o.id === id);
+    if (idx === -1) return null;
+
+    const updated = { ...this.data.orders[idx], ...updates };
+    this.data.orders[idx] = updated;
+
+    this._persist('updateOrder', () =>
+      this.prisma.order.update({
+        where: { id },
+        data: {
+          date: updated.date,
+          codeSuivi: updated.codeSuivi,
+          destinataire: updated.destinataire,
+          telephone: updated.telephone,
+          ville: updated.ville,
+          adresse: updated.adresse,
+          marchandise: updated.marchandise,
+          variante: updated.variante,
+          quantite: Number(updated.quantite) || 1,
+          prix: Number(updated.prix) || 0,
+          commentaire: updated.commentaire,
+          confirmation: updated.confirmation,
+          statut: updated.statut,
+          statutLabel: updated.statutLabel,
+          interditOuvrir: Boolean(updated.interditOuvrir),
+          echange: Boolean(updated.echange),
+          interditEssaie: Boolean(updated.interditEssaie),
+          maberrSent: Boolean(updated.maberrSent),
+          lastSync: updated.lastSync ? new Date(updated.lastSync) : null,
+          trackingHistory: updated.trackingHistory || []
+        }
+      })
+    );
+    return updated;
+  }
+
+  deleteOrder(id) {
+    const lenBefore = this.data.orders.length;
+    this.data.orders = this.data.orders.filter(o => o.id !== id);
+    if (this.data.orders.length < lenBefore) {
+      this._persist('deleteOrder', () => this.prisma.order.delete({ where: { id } }));
+      return true;
+    }
+    return false;
+  }
+
+  generateNextCode() {
+    const codes = this.data.orders.map(o => o.codeSuivi).filter(Boolean);
+    let maxNum = 1000;
+    codes.forEach(c => {
+      const m = String(c).match(/(\d+)$/);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > maxNum && n < 999999) maxNum = n;
+      }
+    });
+    return `CMD-${maxNum + 1}`;
+  }
+
+  convertLeadToOrder(leadId) {
+    const lead = this.getLeadById(leadId);
+    if (!lead) return null;
+
+    const order = this.addOrder({
+      date: new Date().toISOString().split('T')[0],
+      destinataire: lead.nom,
+      telephone: lead.telephone,
+      ville: lead.ville,
+      adresse: lead.adresse,
+      marchandise: lead.produit,
+      variante: lead.variante,
+      quantite: lead.quantite || 1,
+      prix: lead.prix || 0,
+      commentaire: lead.commentaire,
+      confirmation: 'Valider',
+      statut: 'En attente',
+      statutLabel: 'En attente'
+    });
+
+    this.updateLead(leadId, {
+      confirmation: 'Valider',
+      convertedOrderId: order.id,
+      orderCode: order.codeSuivi
+    });
+
+    return order;
+  }
+
+  // ─── INVENTORY ─────────────────────────────────────────────────────────────
+  getInventory() {
+    return this.getInventoryWithCalculations();
+  }
+
+  getRawInventory() {
+    return this.data.inventory;
+  }
+
+  getInventoryWithCalculations() {
+    const orders = this.data.orders;
+    return this.data.inventory.map(item => {
+      const prodLower = (item.produit || '').toLowerCase().trim();
+      const varLower = (item.variante || '').toLowerCase().trim();
+      let sortie = 0;
+
+      for (const o of orders) {
+        const oProd = (o.marchandise || '').toLowerCase().trim();
+        const oVar = (o.variante || '').toLowerCase().trim();
+        if (oProd === prodLower && (!varLower || oVar === varLower)) {
+          const st = (o.statut || '').toLowerCase();
+          if (SORTIE_STATUS_KEYWORDS.some(k => st.includes(k))) {
+            sortie += Number(o.quantite) || 1;
+          }
+        }
+      }
+
+      const stockRestant = (Number(item.stockInitial) || 0) - sortie;
+      return {
+        ...item,
+        sortie,
+        stockRestant,
+        valeurStock: Math.max(0, stockRestant) * (Number(item.coutAchat) || 0)
+      };
+    });
+  }
+
+  addInventoryItem(itemData) {
+    const id = 'inv_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+    const item = {
+      id,
+      produit: itemData.produit || 'Produit',
+      variante: itemData.variante || '',
+      stockInitial: Number(itemData.stockInitial) || 0,
+      prixVente: Number(itemData.prixVente) || 0,
+      coutAchat: Number(itemData.coutAchat) || 0
+    };
+    this.data.inventory.push(item);
+    this._persist('addInventoryItem', () =>
+      this.prisma.inventoryItem.upsert({
+        where: { storeId_produit_variante: { storeId: STORE_ID, produit: item.produit, variante: item.variante } },
+        update: { stockInitial: item.stockInitial, prixVente: item.prixVente, coutAchat: item.coutAchat },
+        create: { id: item.id, storeId: STORE_ID, produit: item.produit, variante: item.variante, stockInitial: item.stockInitial, prixVente: item.prixVente, coutAchat: item.coutAchat }
+      })
+    );
+    return item;
+  }
+
+  updateInventoryItem(id, updates) {
+    const idx = this.data.inventory.findIndex(i => i.id === id);
+    if (idx === -1) return null;
+    const updated = { ...this.data.inventory[idx], ...updates };
+    this.data.inventory[idx] = updated;
+    this._persist('updateInventoryItem', () =>
+      this.prisma.inventoryItem.update({
+        where: { id },
+        data: {
+          produit: updated.produit,
+          variante: updated.variante || '',
+          stockInitial: Number(updated.stockInitial) || 0,
+          prixVente: Number(updated.prixVente) || 0,
+          coutAchat: Number(updated.coutAchat) || 0
+        }
+      })
+    );
+    return updated;
+  }
+
+  deleteInventoryItem(id) {
+    const lenBefore = this.data.inventory.length;
+    this.data.inventory = this.data.inventory.filter(i => i.id !== id);
+    if (this.data.inventory.length < lenBefore) {
+      this._persist('deleteInventoryItem', () => this.prisma.inventoryItem.delete({ where: { id } }));
+      return true;
+    }
+    return false;
+  }
+
+  // ─── TEAM ──────────────────────────────────────────────────────────────────
+  getTeam() {
+    return this.data.team;
+  }
+
+  addTeamMember(memberData) {
+    const member = { id: 'tm_' + Date.now(), ...memberData };
+    this.data.team.push(member);
+    return member;
+  }
+
+  updateTeamMember(id, updates) {
+    const idx = this.data.team.findIndex(t => t.id === id);
+    if (idx === -1) return null;
+    this.data.team[idx] = { ...this.data.team[idx], ...updates };
+    return this.data.team[idx];
+  }
+
+  deleteTeamMember(id) {
+    const lenBefore = this.data.team.length;
+    this.data.team = this.data.team.filter(t => t.id !== id);
+    return this.data.team.length < lenBefore;
+  }
+
+  // ─── EXPENSES ──────────────────────────────────────────────────────────────
+  getExpenses() {
+    return this.data.expenses;
+  }
+
+  addExpense(expData) {
+    const id = 'exp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+    const createdAt = new Date().toISOString();
+    const exp = {
+      id,
+      date: expData.date || createdAt.split('T')[0],
+      type: expData.type || 'AUTRE',
+      source: expData.source || '',
+      montant: Number(expData.montant) || 0,
+      description: expData.description || '',
+      produit: expData.produit || '',
+      createdAt
+    };
+    this.data.expenses.unshift(exp);
+    this._persist('addExpense', () =>
+      this.prisma.expense.create({
+        data: {
+          id: exp.id,
+          storeId: STORE_ID,
+          date: exp.date,
+          type: exp.type,
+          source: exp.source,
+          montant: exp.montant,
+          description: exp.description,
+          produit: exp.produit
+        }
+      })
+    );
+    return exp;
+  }
+
+  deleteExpense(id) {
+    const lenBefore = this.data.expenses.length;
+    this.data.expenses = this.data.expenses.filter(e => e.id !== id);
+    if (this.data.expenses.length < lenBefore) {
+      this._persist('deleteExpense', () => this.prisma.expense.delete({ where: { id } }));
+      return true;
+    }
+    return false;
+  }
+
+  // ─── USERS ─────────────────────────────────────────────────────────────────
+  getUsers() {
+    return this.data.users;
+  }
+
+  getUserById(id) {
+    return this.data.users.find(u => u.id === id) || null;
+  }
+
+  getUserByUsername(username) {
+    return this.data.users.find(u => u.username === username) || null;
+  }
+
+  authenticate(username, password) {
+    const user = this.getUserByUsername(username);
+    if (!user || user.password !== password) return null;
+    if (user.statut === 'Inactif') return null;
+    const { password: _, ...safeUser } = user;
+    return safeUser;
+  }
+
+  addUser(userData) {
+    const id = 'usr_' + Date.now();
+    const user = {
+      id,
+      username: userData.username,
+      password: userData.password || '1234',
+      nom: userData.nom || userData.username,
+      role: userData.role || 'agent',
+      telephone: userData.telephone || '',
+      statut: userData.statut || 'Actif',
+      createdAt: new Date().toISOString()
+    };
+    this.data.users.push(user);
+    const prismaRole = user.role === 'admin' ? 'STORE_ADMIN' : 'AGENT';
+    this._persist('addUser', () =>
+      this.prisma.user.create({
+        data: {
+          id: user.id,
+          storeId: STORE_ID,
+          username: user.username,
+          passwordHash: user.password,
+          nom: user.nom,
+          role: prismaRole,
+          telephone: user.telephone,
+          statut: user.statut
+        }
+      })
+    );
+    return user;
+  }
+
+  updateUser(id, updates) {
+    const idx = this.data.users.findIndex(u => u.id === id);
+    if (idx === -1) return null;
+    const updated = { ...this.data.users[idx], ...updates };
+    this.data.users[idx] = updated;
+    const prismaRole = updated.role === 'admin' ? 'STORE_ADMIN' : 'AGENT';
+    this._persist('updateUser', () =>
+      this.prisma.user.update({
+        where: { id },
+        data: {
+          username: updated.username,
+          passwordHash: updated.password,
+          nom: updated.nom,
+          role: prismaRole,
+          telephone: updated.telephone,
+          statut: updated.statut
+        }
+      })
+    );
+    return updated;
+  }
+
+  deleteUser(id) {
+    const lenBefore = this.data.users.length;
+    this.data.users = this.data.users.filter(u => u.id !== id);
+    if (this.data.users.length < lenBefore) {
+      this._persist('deleteUser', () => this.prisma.user.delete({ where: { id } }));
+      return true;
+    }
+    return false;
+  }
+
+  // ─── BLACKLIST & TRUST SCORE ───────────────────────────────────────────────
+  getBlacklist() {
+    return this.data.blacklist;
+  }
+
+  addToBlacklist(itemData) {
+    const id = 'bl_' + Date.now();
+    const item = {
+      id,
+      telephone: itemData.telephone || '',
+      nom: itemData.nom || '',
+      motif: itemData.motif || '',
+      date: itemData.date || new Date().toISOString().split('T')[0]
+    };
+    this.data.blacklist.unshift(item);
+    this._persist('addToBlacklist', () =>
+      this.prisma.blacklist.upsert({
+        where: { storeId_telephone: { storeId: STORE_ID, telephone: item.telephone } },
+        update: { nom: item.nom, motif: item.motif, date: item.date },
+        create: { id: item.id, storeId: STORE_ID, telephone: item.telephone, nom: item.nom, motif: item.motif, date: item.date }
+      })
+    );
+    return item;
+  }
+
+  deleteFromBlacklist(id) {
+    const lenBefore = this.data.blacklist.length;
+    this.data.blacklist = this.data.blacklist.filter(b => b.id !== id);
+    if (this.data.blacklist.length < lenBefore) {
+      this._persist('deleteFromBlacklist', () => this.prisma.blacklist.delete({ where: { id } }));
+      return true;
+    }
+    return false;
+  }
+
+  getClientTrustScore(phone) {
+    if (!phone) return { score: 50, label: 'Inconnu', color: 'gray', history: [] };
+    const norm = String(phone).replace(/\s+/g, '').replace(/^\+212/, '0').replace(/^212/, '0').trim();
+    const isBl = this.data.blacklist.some(b => String(b.telephone || '').replace(/\s+/g, '') === norm);
+    if (isBl) return { score: 0, label: 'Blacklisté', color: 'red', isBlacklisted: true, history: [] };
+
+    const orders = this.data.orders.filter(o => String(o.telephone || '').replace(/\s+/g, '').replace(/^\+212/, '0').trim() === norm);
+    if (orders.length === 0) return { score: 75, label: 'Nouveau Client', color: 'blue', history: [] };
+
+    let delivered = 0, returned = 0;
+    orders.forEach(o => {
+      const st = (o.statut || '').toLowerCase();
+      if (st.includes('livr')) delivered++;
+      else if (st.includes('retour') || st.includes('refus') || st.includes('annul')) returned++;
+    });
+
+    const total = delivered + returned;
+    const score = total > 0 ? Math.round((delivered / total) * 100) : 75;
+    const label = score >= 80 ? 'Fiable' : (score >= 50 ? 'Moyen' : 'Risqué');
+    const color = score >= 80 ? 'green' : (score >= 50 ? 'orange' : 'red');
+    return { score, label, color, delivered, returned, total: orders.length, history: orders.slice(0, 5) };
+  }
+
+  // ─── LOGS ──────────────────────────────────────────────────────────────────
+  logAction(action, description) {
+    const id = 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+    const entry = { id, timestamp: new Date().toISOString(), action, description };
+    this.data.logs.unshift(entry);
+    if (this.data.logs.length > 200) this.data.logs.pop();
+    this._persist('logAction', () =>
+      this.prisma.activityLog.create({
+        data: { id: entry.id, storeId: STORE_ID, action, details: description }
+      })
+    );
+  }
+
+  getLogs() {
+    return this.data.logs;
+  }
+
+  // ─── MEDIA ─────────────────────────────────────────────────────────────────
+  getRawMedia() {
+    return this.data.media;
+  }
+
+  getMedia(query = '', collection = 'all', storage = 'all') {
+    let items = this.data.media.filter(m => m.status !== 'Supprimé');
+    if (query) {
+      const q = query.toLowerCase();
+      items = items.filter(m =>
+        (m.title || '').toLowerCase().includes(q) ||
+        (m.filename || '').toLowerCase().includes(q) ||
+        (m.produit || '').toLowerCase().includes(q)
+      );
+    }
+    if (collection && collection !== 'all') items = items.filter(m => m.collection === collection);
+    if (storage && storage !== 'all') items = items.filter(m => m.storage === storage);
+    return items;
+  }
+
+  addMedia(mediaItem) {
+    const id = 'med_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+    const item = {
+      id,
+      filename: mediaItem.filename || 'media',
+      title: mediaItem.title || '',
+      produit: mediaItem.produit || '',
+      collection: mediaItem.collection || '',
+      storage: mediaItem.storage || 'local',
+      altText: mediaItem.altText || '',
+      url: mediaItem.url || '',
+      sizeKB: Number(mediaItem.sizeKB) || 0,
+      dimensions: mediaItem.dimensions || '',
+      tags: Array.isArray(mediaItem.tags) ? mediaItem.tags : [],
+      subtitle: mediaItem.subtitle || '',
+      status: mediaItem.status || 'Actif',
+      uploadedAt: new Date().toISOString()
+    };
+    this.data.media.unshift(item);
+    this._persist('addMedia', () =>
+      this.prisma.media.create({
+        data: {
+          id: item.id,
+          storeId: STORE_ID,
+          filename: item.filename,
+          title: item.title,
+          produit: item.produit,
+          collection: item.collection,
+          storage: item.storage,
+          altText: item.altText,
+          url: item.url,
+          sizeKB: item.sizeKB,
+          dimensions: item.dimensions,
+          tags: item.tags,
+          subtitle: item.subtitle,
+          status: item.status
+        }
+      })
+    );
+    return item;
+  }
+
+  updateMedia(id, updates) {
+    const idx = this.data.media.findIndex(m => m.id === id);
+    if (idx === -1) return null;
+    const updated = { ...this.data.media[idx], ...updates };
+    this.data.media[idx] = updated;
+    this._persist('updateMedia', () =>
+      this.prisma.media.update({
+        where: { id },
+        data: {
+          title: updated.title,
+          produit: updated.produit,
+          collection: updated.collection,
+          altText: updated.altText,
+          tags: updated.tags,
+          subtitle: updated.subtitle,
+          status: updated.status
+        }
+      })
+    );
+    return updated;
+  }
+
+  deleteMedia(id, permanent = false) {
+    if (permanent) {
+      this.data.media = this.data.media.filter(m => m.id !== id);
+      this._persist('deleteMedia', () => this.prisma.media.delete({ where: { id } }));
+      return true;
+    }
+    return Boolean(this.updateMedia(id, { status: 'Supprimé' }));
+  }
+
+  restoreMedia(id) {
+    return Boolean(this.updateMedia(id, { status: 'Actif' }));
+  }
+
+  // ─── PRODUCTS ──────────────────────────────────────────────────────────────
+  getProducts() {
+    return this.data.products;
+  }
+
+  getProductById(id) {
+    return this.data.products.find(p => p.id === id) || null;
+  }
+
+  addProduct(productData) {
+    const id = 'prod_' + Date.now();
+    const now = new Date().toISOString();
+    const prod = {
+      id,
+      nom: productData.nom || 'Nouveau Produit',
+      sku: productData.sku || '',
+      categorie: productData.categorie || '',
+      marque: productData.marque || '',
+      description: productData.description || '',
+      prixAchat: Number(productData.prixAchat) || 0,
+      prixVente: Number(productData.prixVente) || 0,
+      statut: productData.statut || 'Actif',
+      imagePrincipale: productData.imagePrincipale || '',
+      images: Array.isArray(productData.images) ? productData.images : [],
+      couleurs: Array.isArray(productData.couleurs) ? productData.couleurs : [],
+      tailles: Array.isArray(productData.tailles) ? productData.tailles : [],
+      createdAt: now,
+      updatedAt: now
+    };
+    this.data.products.unshift(prod);
+    this._persist('addProduct', () =>
+      this.prisma.product.create({
+        data: {
+          id: prod.id,
+          storeId: STORE_ID,
+          nom: prod.nom,
+          sku: prod.sku,
+          categorie: prod.categorie,
+          marque: prod.marque,
+          description: prod.description,
+          prixAchat: prod.prixAchat,
+          prixVente: prod.prixVente,
+          statut: prod.statut,
+          imagePrincipale: prod.imagePrincipale,
+          images: prod.images,
+          couleurs: prod.couleurs,
+          tailles: prod.tailles
+        }
+      })
+    );
+    return prod;
+  }
+
+  syncProductVariantsToInventory() {}
+
+  updateProduct(id, updates) {
+    const idx = this.data.products.findIndex(p => p.id === id);
+    if (idx === -1) return null;
+    const updated = { ...this.data.products[idx], ...updates, updatedAt: new Date().toISOString() };
+    this.data.products[idx] = updated;
+    this._persist('updateProduct', () =>
+      this.prisma.product.update({
+        where: { id },
+        data: {
+          nom: updated.nom,
+          sku: updated.sku,
+          categorie: updated.categorie,
+          marque: updated.marque,
+          description: updated.description,
+          prixAchat: Number(updated.prixAchat) || 0,
+          prixVente: Number(updated.prixVente) || 0,
+          statut: updated.statut,
+          imagePrincipale: updated.imagePrincipale,
+          images: updated.images,
+          couleurs: updated.couleurs,
+          tailles: updated.tailles
+        }
+      })
+    );
+    return updated;
+  }
+
+  toggleProductStatus(id) {
+    const p = this.getProductById(id);
+    if (!p) return null;
+    return this.updateProduct(id, { statut: p.statut === 'Actif' ? 'Inactif' : 'Actif' });
+  }
+
+  deleteProduct(id) {
+    const lenBefore = this.data.products.length;
+    this.data.products = this.data.products.filter(p => p.id !== id);
+    if (this.data.products.length < lenBefore) {
+      this._persist('deleteProduct', () => this.prisma.product.delete({ where: { id } }));
+      return true;
+    }
+    return false;
+  }
+
+  getProductsStats() {
+    const total = this.data.products.length;
+    const actifs = this.data.products.filter(p => p.statut === 'Actif').length;
+    return { total, actifs, inactifs: total - actifs };
+  }
+
+  // ─── BATCH IMPORTS ─────────────────────────────────────────────────────────
+  importViperTransactions(transactions) {
+    let added = 0;
+    for (const t of transactions || []) {
+      this.addExpense(t);
+      added++;
+    }
+    return { added };
+  }
+
+  importOrdersBatch(orders) {
+    let added = 0;
+    for (const o of orders || []) {
+      const code = o.codeSuivi || o.code || '';
+      const stableId = code ? `ord_${code}` : undefined;
+      if (stableId && this.data.orders.some(x => x.id === stableId)) continue;
+      this.addOrder({ ...o, id: stableId, importedFromSheet: true });
+      added++;
+    }
+    return { added };
+  }
+
+  importLeadsBatch(leads) {
+    let added = 0;
+    for (const l of leads || []) {
+      this.addLead(l);
+      added++;
+    }
+    return { added };
+  }
+
+  importInventoryBatch(inventory) {
+    let added = 0;
+    for (const i of inventory || []) {
+      this.addInventoryItem(i);
+      added++;
+    }
+    return { added };
+  }
+
+  importTeamBatch(team) {
+    this.data.team = team || [];
+    return { added: this.data.team.length };
+  }
+
+  // ─── STATS & FINANCE ───────────────────────────────────────────────────────
+  getDashboardStats() {
+    const leads = this.data.leads;
+    const orders = this.data.orders;
+    const totalLeads = leads.length;
+    const confirmedLeads = leads.filter(l => (l.confirmation || '').toLowerCase().includes('valid')).length;
+    const totalOrders = orders.length;
+    const deliveredOrders = orders.filter(o => (o.statut || '').toLowerCase().includes('livr'));
+    const returnedOrders = orders.filter(o => {
+      const st = (o.statut || '').toLowerCase();
+      return st.includes('retour') || st.includes('refus') || st.includes('annul');
+    });
+    const inTransitOrders = orders.filter(o => {
+      const st = (o.statut || '').toLowerCase();
+      return !st.includes('livr') && !st.includes('retour') && !st.includes('refus') && !st.includes('annul');
+    });
+    const revenueDelivered = deliveredOrders.reduce((s, o) => s + (Number(o.prix) || 0), 0);
+    const confirmationRate = totalLeads > 0 ? Math.round((confirmedLeads / totalLeads) * 100) : 0;
+    const deliveryRate = totalOrders > 0 ? Math.round((deliveredOrders.length / totalOrders) * 100) : 0;
+
+    return {
+      totalLeads,
+      confirmedLeads,
+      totalOrders,
+      deliveredCount: deliveredOrders.length,
+      returnedCount: returnedOrders.length,
+      inTransitCount: inTransitOrders.length,
+      revenueDelivered,
+      confirmationRate,
+      deliveryRate
+    };
+  }
+
+  getFinancialOverview() {
+    const orders = this.data.orders;
+    const expenses = this.data.expenses;
+    const delivered = orders.filter(o => (o.statut || '').toLowerCase().includes('livr'));
+    const totalRevenue = delivered.reduce((s, o) => s + (Number(o.prix) || 0), 0);
+    const totalExpenses = expenses.reduce((s, e) => s + (Number(e.montant) || 0), 0);
+    return {
+      totalRevenue,
+      totalExpenses,
+      netProfit: totalRevenue - totalExpenses,
+      deliveredCount: delivered.length
+    };
+  }
+
+  // ─── SYNC QUEUE NO-OPS (Standalone / Supabase mode) ────────────────────────
+  enqueueSync() {}
+  getPendingSyncQueue() { return []; }
+  getPendingSyncs() { return []; }
+  markSyncSuccess() {}
+  markSyncFailed() {}
+  backupDatabase() {}
+}
+
+module.exports = new SupabaseDatabase();

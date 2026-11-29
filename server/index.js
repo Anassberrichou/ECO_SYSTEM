@@ -1188,26 +1188,32 @@ setInterval(async () => {
   }
 }, 30 * 60 * 1000); // Every 30 minutes
 
-app.listen(PORT, () => {
-  console.log(`🚀 Maberr COD Pro server running on http://localhost:${PORT}`);
-
-  // 🔄 Démarrage de la file d'attente de synchronisation Google Sheet
-  sheetQueueWorker.start();
-
-  // 💾 Backup auto SQLite quotidien (toutes les 24 heures)
-  const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
-  try {
-    db.backupDatabase();
-  } catch (e) {
-    console.error('Backup initial warning:', e.message);
+(async () => {
+  if (typeof db.init === 'function') {
+    await db.init();
   }
 
-  setInterval(() => {
+  app.listen(PORT, () => {
+    console.log(`🚀 Maberr COD Pro server running on http://localhost:${PORT}`);
+
+    // 🔄 Démarrage de la file d'attente de synchronisation Google Sheet
+    sheetQueueWorker.start();
+
+    // 💾 Backup auto SQLite quotidien (toutes les 24 heures)
+    const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
     try {
-      console.log('⏰ Exécution du backup quotidien de la base SQLite...');
       db.backupDatabase();
-    } catch (err) {
-      console.error('❌ Erreur lors du backup automatique SQLite:', err.message);
+    } catch (e) {
+      console.error('Backup initial warning:', e.message);
     }
-  }, TWENTY_FOUR_HOURS);
-});
+
+    setInterval(() => {
+      try {
+        console.log('⏰ Exécution du backup quotidien de la base SQLite...');
+        db.backupDatabase();
+      } catch (err) {
+        console.error('❌ Erreur lors du backup automatique SQLite:', err.message);
+      }
+    }, TWENTY_FOUR_HOURS);
+  });
+})();
