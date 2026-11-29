@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Résumé Projet - ECO_SYSTEM PRO</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 15mm 15mm 15mm 15mm;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #1e293b;
+      line-height: 1.5;
+      font-size: 13px;
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+    }
+    .header {
+      border-bottom: 2px solid #e2e8f0;
+      padding-bottom: 12px;
+      margin-bottom: 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .brand {
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: -0.5px;
+      color: #0f172a;
+    }
+    .brand span {
+      color: #e11d48;
+    }
+    .tagline {
+      font-size: 11px;
+      color: #64748b;
+      margin-top: 2px;
+    }
+    .badge-pro {
+      background: #ffe4e6;
+      color: #be123c;
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 800;
+      display: inline-block;
+    }
+    .date-badge {
+      font-size: 11px;
+      color: #64748b;
+      text-align: right;
+    }
+    h2 {
+      font-size: 16px;
+      color: #0f172a;
+      border-left: 4px solid #e11d48;
+      padding-left: 8px;
+      margin-top: 20px;
+      margin-bottom: 10px;
+    }
+    h3 {
+      font-size: 14px;
+      color: #334155;
+      margin-top: 12px;
+      margin-bottom: 6px;
+    }
+    p {
+      margin: 0 0 8px 0;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin-bottom: 15px;
+    }
+    .card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .card-title {
+      font-weight: bold;
+      color: #0f172a;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    ul {
+      margin: 0;
+      padding-left: 18px;
+    }
+    li {
+      margin-bottom: 4px;
+    }
+    .page-break {
+      page-break-before: always;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 16px 0;
+      font-size: 12px;
+    }
+    th, td {
+      border: 1px solid #cbd5e1;
+      padding: 8px 10px;
+      text-align: left;
+    }
+    th {
+      background: #f1f5f9;
+      color: #0f172a;
+      font-weight: 700;
+    }
+    .pill {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      background: #e2e8f0;
+      color: #334155;
+    }
+    .pill-green { background: #dcfce7; color: #15803d; }
+    .pill-blue { background: #dbeafe; color: #1d4ed8; }
+    .pill-rose { background: #ffe4e6; color: #be123c; }
+    .footer {
+      margin-top: 30px;
+      border-top: 1px solid #e2e8f0;
+      padding-top: 10px;
+      font-size: 10px;
+      color: #94a3b8;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- HEADER -->
+  <div class="header">
+    <div>
+      <div class="brand">ECO_<span>SYSTEM</span> PRO</div>
+      <div class="tagline">Plateforme E-Commerce COD Maroc Complète (Leads, Maberr, WhatsApp, Stocks, CRM, Finance)</div>
+    </div>
+    <div class="date-badge">
+      <span class="badge-pro">DOCUMENT DE SYNTHÈSE</span><br>
+      Octobre 2026 • Version 1.0.0
+    </div>
+  </div>
+
+  <!-- 1. VISION ET OBJECTIFS -->
+  <h2>1. Présentation & Objectif du Projet</h2>
+  <p>
+    <strong>ECO_SYSTEM PRO</strong> est une solution logicielle tout-en-un développée pour les acteurs du e-commerce et de la vente à la livraison contre remboursement (Cash On Delivery - COD) au Maroc.
+    L'application remplace avantageusement les fichiers Google Sheets manuels et les flux dispersés grâce à une interface web ultra-réactive, unifiée et modulaire.
+  </p>
+
+  <!-- 2. ARCHITECTURE TECHNIQUE -->
+  <h2>2. Architecture Technique (Tech Stack)</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 25%;">Composant</th>
+        <th style="width: 35%;">Technologies</th>
+        <th style="width: 40%;">Rôle & Responsabilités</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Frontend</strong></td>
+        <td>React 19, Vite, Tailwind CSS, Lucide Icons</td>
+        <td>Interface monopage (SPA) fluide, responsive avec menu latéral vertical (Sidebar) à gauche, design moderne et KPIs en temps réel.</td>
+      </tr>
+      <tr>
+        <td><strong>Backend</strong></td>
+        <td>Node.js, Express 5, Axios, CORS, Dotenv</td>
+        <td>API REST sécurisée, gestion des sessions/rôles (Admin vs Agent), contrôleurs métiers, synchronisations externes.</td>
+      </tr>
+      <tr>
+        <td><strong>Base de Données</strong></td>
+        <td>JSON File-Based Engine (<code>db.js</code>)</td>
+        <td>Stockage local robuste, sans configuration complexe, avec persistance automatique de toutes les collections de données.</td>
+      </tr>
+      <tr>
+        <td><strong>Intégrations Externes</strong></td>
+        <td>Maberr Delivery API, Green API (WhatsApp)</td>
+        <td>Création et tracking de colis automatisés, relances WhatsApp multilingues et notifications directes en Darija.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- 3. LES MODULES MÉTIERS DU PROJET -->
+  <h2>3. Modules & Fonctionnalités Principales</h2>
+
+  <div class="grid">
+    <div class="card">
+      <div class="card-title">📊 1. Tableau de Bord (Dashboard)</div>
+      <ul>
+        <li><strong>KPIs financiers & logistiques</strong> : CA encaissé, CA projeté, taux de livraison, taux de conversion des leads.</li>
+        <li><strong>Alertes de stocks</strong> en direct (alertes ruptures & seuil critique).</li>
+        <li><strong>Leaderboard des agents</strong> : suivi individuel des performances et conversions.</li>
+        <li><strong>Journal d'activité</strong> et logs en temps réel.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <div class="card-title">📞 2. Gestion des Leads (Prospects)</div>
+      <ul>
+        <li>Cycle de vie : <em>Nouveau, Appel en cours, À rappeler, Validé, Annulé</em>.</li>
+        <li><strong>Appel direct 1-clic</strong> & <strong>WhatsApp 1-clic</strong>.</li>
+        <li><strong>3 modèles de relances automatiques en Darija</strong> (Green API WhatsApp).</li>
+        <li><strong>Conversion 1-clic</strong> d'un lead validé en commande d'expédition.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <div class="card-title">🚚 3. Expéditions & Suivi Maberr</div>
+      <ul>
+        <li><strong>Envoi direct vers Maberr Delivery</strong> via API officielle (<code>/addparcelsnew</code>).</li>
+        <li><strong>Bouton d'expédition groupée</strong> pour toutes les commandes validées.</li>
+        <li>Synchronisation complète des <strong>39 statuts officiels Maberr</strong>.</li>
+        <li>Historique de suivi chronologique et génération de bons de livraison.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <div class="card-title">📦 4. Inventaire & Stocks Dynamiques</div>
+      <ul>
+        <li>Gestion du catalogue articles et des variantes (tailles, couleurs).</li>
+        <li>Calcul automatique : <code>Stock Restant = Initial - En cours - Vendu</code>.</li>
+        <li>Réintégration automatique du stock en cas de retour/annulation colis.</li>
+        <li>Badges visuels : Vert (OK), Jaune (À surveiller), Rouge (Rupture).</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="page-break"></div>
+
+  <!-- MODULES SUITE -->
+  <h2>3. Modules & Fonctionnalités Principales (Suite)</h2>
+
+  <div class="grid">
+    <div class="card">
+      <div class="card-title">❤️ 5. CRM & Score Client</div>
+      <ul>
+        <li>Fiche profil client complète avec historique de toutes ses commandes.</li>
+        <li><strong>Calcul de fiabilité client (Score)</strong> : taux de réception vs retours.</li>
+        <li><strong>Système de Blacklist</strong> : blocage préventif des faux numéros ou mauvais payeurs.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <div class="card-title">💰 6. Finance & Dépenses</div>
+      <ul>
+        <li>Rapprochement financier des encaissements COD perçus via Maberr.</li>
+        <li>Comptabilité des dépenses opérationnelles (achats de stock, ads Facebook/TikTok, salaires).</li>
+        <li>Calcul de la marge nette réelle et de la rentabilité globale.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <div class="card-title">🖼️ 7. Médiathèque & Albums Produits</div>
+      <ul>
+        <li>Centralisation des visuels créatifs, vidéos publicitaires et fiches techniques.</li>
+        <li>Organisation par album et liaison directe avec chaque produit de l'inventaire.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <div class="card-title">👥 8. Gestion d'Équipe & Rôles</div>
+      <ul>
+        <li>Gestion des utilisateurs avec distinction stricte des rôles : <strong>Admin</strong> et <strong>Agent</strong>.</li>
+        <li>Attribution ciblée des leads par agent et suivi des taux de confirmation.</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- 4. GESTION DES EXPÉDITIONS & API MABERR -->
+  <h2>4. Spécifications de l'Intégration Maberr Delivery</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Élément</th>
+        <th>Détail Technique</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Base URL</strong></td>
+        <td><code>https://maberr.ma/api/v1</code> (paramétrable dans l'onglet Paramètres)</td>
+      </tr>
+      <tr>
+        <td><strong>Création Colis</strong></td>
+        <td>Endpoint <code>/addparcelsnew</code> avec transmission du destinataire, téléphone, ville (parmi 604 villes indexées), prix, article, variante et option "Ouvrir colis autorisée".</td>
+      </tr>
+      <tr>
+        <td><strong>Synchronisation Suivi</strong></td>
+        <td>Vérification et mise à jour automatique des statuts Maberr (Ramassé, En transit, Livré, Reporté, Injoignable, Retourné...).</td>
+      </tr>
+      <tr>
+        <td><strong>Test API</strong></td>
+        <td>Fonction de test de connectivité intégrée pour valider le Token et charger les villes disponibles.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- 5. FLUX OPÉRATIONNEL -->
+  <h2>5. Workflow Global Opérationnel</h2>
+  <div class="card" style="margin-bottom: 20px;">
+    <ol style="margin: 0; padding-left: 20px; line-height: 1.8;">
+      <li><strong>Acquisition & Import</strong> : Les leads arrivent via import Google Sheet ou saisie directe de l'agent.</li>
+      <li><strong>Confirmation & Relances</strong> : L'agent appelle ou déclenche des messages WhatsApp Darija pré-configurés en 1 clic.</li>
+      <li><strong>Validation & Commande</strong> : Le lead validé est automatiquement transformé en commande d'expédition.</li>
+      <li><strong>Expédition Maberr</strong> : Envoi individuel ou groupé vers Maberr Delivery avec génération immédiate du code de suivi.</li>
+      <li><strong>Livraison & Clôture</strong> : Le suivi se met à jour, le stock est ajusté et les fonds COD sont comptabilisés dans le module Finance.</li>
+    </ol>
+  </div>
+
+  <!-- FOOTER -->
+  <div class="footer">
+    ECO_SYSTEM PRO © 2026 • Système Intégré E-Commerce COD Maroc • Document généré automatiquement
+  </div>
+
+</body>
+</html>

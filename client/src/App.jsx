@@ -1,0 +1,706 @@
+import React, { useState, useEffect } from 'react';
+import { Sidebar } from './components/Sidebar';
+import { DashboardTab } from './components/DashboardTab';
+import { LeadsTab } from './components/LeadsTab';
+import { OrdersTab } from './components/OrdersTab';
+import { ProductsTab } from './components/ProductsTab';
+import { CrmTab } from './components/CrmTab';
+import { InventoryTab } from './components/InventoryTab';
+import { FinanceTab } from './components/FinanceTab';
+import { TeamTab } from './components/TeamTab';
+import { SettingsTab } from './components/SettingsTab';
+import { MediaTab } from './components/MediaTab';
+import { LoginPage } from './components/LoginPage';
+
+import { NewLeadModal } from './components/NewLeadModal';
+import { NewOrderModal } from './components/NewOrderModal';
+import { NewProductModal } from './components/NewProductModal';
+import { NewAgentModal } from './components/NewAgentModal';
+import { NewMediaModal } from './components/NewMediaModal';
+import { WhatsAppModal } from './components/WhatsAppModal';
+import { ImportModal } from './components/ImportModal';
+import { Toast } from './components/Toast';
+import { TopHeader } from './components/TopHeader';
+
+import * as api from './api';
+
+export function App() {
+  const [currentUser, setCurrentUser] = useState(() => api.getStoredUser());
+  const [authChecking, setAuthChecking] = useState(true);
+
+  const [activeTab, setActiveTab] = useState(() => {
+    if (typeof window !== 'undefined' && window.location.pathname.includes('/products')) {
+      return 'products';
+    }
+    return 'dashboard';
+  });
+
+  // Core Data
+  const [stats, setStats] = useState(null);
+  const [leads, setLeads] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [inventory, setInventory] = useState([]);
+  const [team, setTeam] = useState([]);
+  const [settings, setSettings] = useState({});
+  const [cities, setCities] = useState([]);
+  const [mediaData, setMediaData] = useState([]);
+  const [productAlbums, setProductAlbums] = useState([]);
+  const [mediaStats, setMediaStats] = useState({});
+
+  // Loading States
+  const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [sendingMaberr, setSendingMaberr] = useState(false);
+
+  // Modals
+  const [isLeadModalOpen, setIsLeadModalOpen] = useState(false);
+  const [isOrderModalOpen, setIsOrderModalOpen] = useState(false);
+  const [isProductModalOpen, setIsProductModalOpen] = useState(false);
+  const [isAgentModalOpen, setIsAgentModalOpen] = useState(false);
+  const [isMediaModalOpen, setIsMediaModalOpen] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [whatsAppModalTarget, setWhatsAppModalTarget] = useState(null);
+
+  // Toast
+  const [toast, setToast] = useState(null);
+
+  const showToast = (type, message) => {
+    setToast({ type, message });
+    setTimeout(() => {
+      setToast(null);
+    }, 4500);
+  };
+
+  // Initial Data Fetch
+  const loadAllData = async () => {
+    setLoading(true);
+    try {
+      const [dashRes, leadsRes, ordersRes, invRes, teamRes, settRes, citiesRes, mediaRes] =
+        await Promise.all([
+          api.fetchDashboard(),
+          api.fetchLeads(),
+          api.fetchOrders(),
+          api.fetchInventory(),
+          api.fetchTeam(),
+          api.fetchSettings(),
+          api.fetchCities(),
+          api.fetchMedia(),
+        ]);
+
+      if (dashRes.success) setStats(dashRes.data);
+      if (leadsRes.success) setLeads(leadsRes.data);
+      if (ordersRes.success) setOrders(ordersRes.data);
+      if (invRes.success) setInventory(invRes.data);
+      if (teamRes.success) setTeam(teamRes.data);
+      if (settRes.success) setSettings(settRes.data);
+      if (citiesRes.success) setCities(citiesRes.data);
+      if (mediaRes.success) {
+        setMediaData(mediaRes.data);
+        setProductAlbums(mediaRes.productAlbums || []);
+        setMediaStats(mediaRes.stats || {});
+      }
+    } catch (e) {
+      console.error('Error fetching data:', e);
+      showToast('error', 'Erreur de connexion avec le serveur');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Auth Initialization
+  useEffect(() => {
+    const initAuth = async () => {
+      const token = api.getAuthToken();
+      if (!token) {
+        setCurrentUser(null);
+        setAuthChecking(false);
+        return;
+      }
+
+      try {
+        const res = await api.fetchCurrentUser();
+        if (res.success && res.user) {
+          setCurrentUser(res.user);
+          if (res.user.role === 'agent') {
+            setActiveTab('leads');
+          }
+          await loadAllData();
+        } else {
+          api.removeAuthToken();
+          setCurrentUser(null);
+        }
+      } catch (err) {
+        console.error('Error verifying auth:', err);
+      } finally {
+        setAuthChecking(false);
+      }
+    };
+
+    initAuth();
+  }, []);
+
+  const handleLoginSuccess = (user) => {
+    setCurrentUser(user);
+    if (user.role === 'agent') {
+      setActiveTab('leads');
+    } else {
+      setActiveTab('dashboard');
+    }
+    showToast('success', `Bienvenue, ${user.nom || user.username} !`);
+    loadAllData();
+  };
+
+  const handleLogout = async () => {
+    await api.logout();
+    setCurrentUser(null);
+    setActiveTab('dashboard');
+    showToast('info', 'Vous avez été déconnecté avec succès.');
+  };
+
+  const loadMedia = async () => {
+    try {
+      const res = await api.fetchMedia();
+      if (res.success) {
+        setMediaData(res.data);
+        setProductAlbums(res.productAlbums || []);
+        setMediaStats(res.stats || {});
+      }
+    } catch (e) {
+      console.error('Error fetching media:', e);
+    }
+  };
+
+  // Handlers for Media
+  const handleCreateMedia = async (mediaData) => {
+    try {
+      const res = await api.createMedia(mediaData);
+      if (res.success) {
+        showToast('success', `Asset "${res.data.filename}" importé avec succès !`);
+        loadMedia();
+      }
+    } catch (e) {
+      showToast('error', "Échec de l'importation du média");
+    }
+  };
+
+  const handleDeleteMedia = async (id, permanent = false) => {
+    try {
+      const res = await api.deleteMedia(id, permanent);
+      if (res.success) {
+        showToast('success', permanent ? 'Média supprimé définitivement' : 'Média déplacé dans la corbeille');
+        loadMedia();
+      }
+    } catch (e) {
+      showToast('error', 'Erreur lors de la suppression');
+    }
+  };
+
+  const handleRestoreMedia = async (id) => {
+    try {
+      const res = await api.restoreMedia(id);
+      if (res.success) {
+        showToast('success', 'Média restauré avec succès');
+        loadMedia();
+      }
+    } catch (e) {
+      showToast('error', 'Erreur de restauration');
+    }
+  };
+
+  // Handlers for Leads
+  const handleCreateLead = async (leadData) => {
+    try {
+      const res = await api.createLead(leadData);
+      if (res.success) {
+        showToast('success', `Lead "${res.data.nom}" ajouté avec succès`);
+        loadAllData();
+      }
+    } catch (e) {
+      showToast('error', "Échec de l'ajout du lead");
+    }
+  };
+
+  const handleUpdateLead = async (id, data) => {
+    try {
+      const res = await api.updateLead(id, data);
+      if (res.success) {
+        if (res.converted) {
+          const code = res.converted.order?.codeSuivi || '';
+          const maberrOk = res.maberr?.success;
+          const maberrFail = res.maberr && !res.maberr.success;
+          const waOk = res.whatsapp?.success;
+
+          if (maberrFail) {
+            showToast('warning', `Lead converti (${code}), mais erreur Maberr: ${res.maberr.message}`);
+          } else {
+            const parts = [`🎉 Commande ${code}`];
+            if (maberrOk) parts.push('🚚 Envoyée à Maberr');
+            if (waOk) parts.push('📱 WhatsApp envoyé');
+            showToast('success', parts.join(' + '));
+          }
+          if (res.whatsapp && !res.whatsapp.success) {
+            setTimeout(() => showToast('warning', `WhatsApp non envoyé: ${res.whatsapp.message}`), 400);
+          }
+        } else if (res.whatsapp?.success) {
+          showToast('success', `📱 Message WhatsApp automatique envoyé au client !`);
+        } else if (res.whatsapp && !res.whatsapp.success) {
+          showToast('warning', `Statut mis à jour, mais WhatsApp non envoyé: ${res.whatsapp.message}`);
+        } else {
+          showToast('success', 'Statut mis à jour');
+        }
+        loadAllData();
+      }
+    } catch (e) {
+      showToast('error', 'Erreur de mise à jour du lead');
+    }
+  };
+
+  const handleDeleteLead = async (id) => {
+    if (confirm('Voulez-vous vraiment supprimer ce lead ?')) {
+      const res = await api.deleteLead(id);
+      if (res.success) {
+        showToast('success', 'Lead supprimé');
+        loadAllData();
+      }
+    }
+  };
+
+  const handleConvertLead = async (id) => {
+    const res = await api.convertLead(id);
+    if (res.success) {
+      showToast('success', `Converti en commande: ${res.data.codeSuivi}`);
+      loadAllData();
+    } else {
+      showToast('error', res.message || 'Erreur lors de la conversion');
+    }
+  };
+
+  const handleSendLeadWhatsApp = async (leadId, payload) => {
+    try {
+      const res = await api.sendLeadWhatsApp(leadId, payload);
+      if (res.success) {
+        showToast('success', 'Message WhatsApp envoyé !');
+        setWhatsAppModalTarget(null);
+      } else {
+        showToast('error', res.message || 'Échec envoi WhatsApp');
+      }
+    } catch (e) {
+      showToast('error', 'Erreur Green API WhatsApp');
+    }
+  };
+
+  // Handlers for Orders
+  const handleCreateOrder = async (orderData) => {
+    try {
+      const res = await api.createOrder(orderData);
+      if (res.success) {
+        showToast('success', `Commande ${res.data.codeSuivi} enregistrée !`);
+        loadAllData();
+      }
+    } catch (e) {
+      showToast('error', 'Erreur création commande');
+    }
+  };
+
+  const handleUpdateOrder = async (id, data) => {
+    try {
+      const res = await api.updateOrder(id, data);
+      if (res.success) {
+        showToast('success', 'Commande mise à jour');
+        loadAllData();
+      }
+    } catch (e) {
+      showToast('error', 'Erreur mise à jour');
+    }
+  };
+
+  const handleDeleteOrder = async (id) => {
+    if (confirm('Voulez-vous supprimer cette commande ?')) {
+      const res = await api.deleteOrder(id);
+      if (res.success) {
+        showToast('success', 'Commande supprimée');
+        loadAllData();
+      }
+    }
+  };
+
+  const handleSendToMaberr = async (id) => {
+    try {
+      showToast('info', 'Envoi du colis à Maberr en cours...');
+      const res = await api.sendOrderToMaberr(id);
+      if (res.success) {
+        showToast('success', `🚀 Colis envoyé à Maberr avec succès ! Suivi: ${res.result.code}`);
+        loadAllData();
+      } else {
+        showToast('error', res.message || 'Erreur API Maberr');
+      }
+    } catch (e) {
+      showToast('error', "Échec de l'envoi à Maberr");
+    }
+  };
+
+  const handleSyncOrder = async (id) => {
+    try {
+      const res = await api.syncOrderMaberr(id);
+      if (res.success) {
+        showToast('success', `Statut Maberr synchronisé : ${res.data.statutLabel}`);
+        loadAllData();
+      } else {
+        showToast('error', res.message || 'Erreur synchronisation');
+      }
+    } catch (e) {
+      showToast('error', 'Erreur API');
+    }
+  };
+
+  const handleBulkSendMaberr = async () => {
+    setSendingMaberr(true);
+    try {
+      showToast('info', 'Envoi groupé des commandes validées vers Maberr...');
+      const res = await api.bulkSendOrdersToMaberr();
+      if (res.success) {
+        showToast('success', `✅ ${res.sent} colis envoyés à Maberr (${res.errors} erreurs)`);
+        loadAllData();
+      } else {
+        showToast('error', res.message || 'Erreur envoi groupé');
+      }
+    } catch (e) {
+      showToast('error', 'Erreur envoi groupé Maberr');
+    } finally {
+      setSendingMaberr(false);
+    }
+  };
+
+  const handleSyncAllMaberr = async () => {
+    setSyncing(true);
+    try {
+      showToast('info', 'Synchronisation avec Maberr en direct...');
+      const res = await api.bulkSyncOrdersMaberr();
+      if (res.success) {
+        showToast('success', `🔄 ${res.updated} statuts mis à jour depuis Maberr !`);
+        loadAllData();
+      } else {
+        showToast('error', 'Erreur synchronisation');
+      }
+    } catch (e) {
+      showToast('error', 'Erreur réseau lors de la synchronisation');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  // Handlers for Inventory
+  const handleAddProduct = async (productData) => {
+    try {
+      const res = await api.createInventoryItem(productData);
+      if (res.success) {
+        showToast('success', `Produit "${res.data.produit}" ajouté à l'inventaire !`);
+        setInventory((prev) => [res.data, ...prev]);
+        loadAllData();
+      }
+    } catch (e) {
+      showToast('error', 'Erreur ajout produit');
+    }
+  };
+
+  const handleUpdateProduct = async (id, data) => {
+    try {
+      const res = await api.updateInventoryItem(id, data);
+      if (res.success) {
+        showToast('success', 'Stock mis à jour');
+        loadAllData();
+      }
+    } catch (e) {
+      showToast('error', 'Erreur mise à jour stock');
+    }
+  };
+
+  const handleDeleteProduct = async (id) => {
+    if (confirm('Voulez-vous supprimer ce produit du stock ?')) {
+      const res = await api.deleteInventoryItem(id);
+      if (res.success) {
+        showToast('success', 'Produit supprimé');
+        loadAllData();
+      }
+    }
+  };
+
+  // Handlers for Team
+  const handleAddTeamMember = async (memberData) => {
+    try {
+      const res = await api.createTeamMember(memberData);
+      if (res.success) {
+        if (memberData.createLogin && memberData.username) {
+          try {
+            await api.createUser({
+              username: memberData.username,
+              password: memberData.password,
+              nom: memberData.nom,
+              role: memberData.accountRole || 'agent',
+              telephone: memberData.telephone,
+              agentId: res.data.id
+            });
+            showToast('success', `Agent ${res.data.nom} ajouté avec son compte login (${memberData.username}) !`);
+          } catch (loginErr) {
+            showToast('success', `Agent ${res.data.nom} ajouté (compte login: ${loginErr.message})`);
+          }
+        } else {
+          showToast('success', `Agent ${res.data.nom} ajouté`);
+        }
+        loadAllData();
+      }
+    } catch (e) {
+      showToast('error', 'Erreur ajout agent');
+    }
+  };
+
+  const handleDeleteTeamMember = async (id) => {
+    if (confirm('Supprimer cet agent ?')) {
+      const res = await api.deleteTeamMember(id);
+      if (res.success) {
+        showToast('success', 'Agent supprimé');
+        loadAllData();
+      }
+    }
+  };
+
+  // Handlers for Settings
+  const handleSaveSettings = async (newSettings) => {
+    try {
+      const res = await api.updateSettings(newSettings);
+      if (res.success) {
+        setSettings(res.data);
+        showToast('success', 'Paramètres sauvegardés');
+      }
+    } catch (e) {
+      showToast('error', 'Erreur sauvegarde paramètres');
+    }
+  };
+
+  // 1. Auth checking loader
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-white">
+        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-rose-600 to-amber-500 flex items-center justify-center animate-bounce shadow-xl shadow-rose-600/30 text-2xl">
+          🚚
+        </div>
+        <p className="mt-4 font-black tracking-tight text-xl">ECO_SYSTEM PRO</p>
+        <p className="text-xs text-slate-400 mt-1">Vérification de la session sécurisée...</p>
+      </div>
+    );
+  }
+
+  // 2. If not logged in, render LoginPage
+  if (!currentUser) {
+    return (
+      <>
+        <LoginPage onLoginSuccess={handleLoginSuccess} />
+        <Toast toast={toast} onClose={() => setToast(null)} />
+      </>
+    );
+  }
+
+  const isAdmin = currentUser.role === 'admin';
+
+  // 3. Fallback tab for agents if activeTab is admin-only
+  const currentTab = !isAdmin && ['dashboard', 'finance', 'team', 'settings', 'media'].includes(activeTab)
+    ? 'leads'
+    : activeTab;
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
+      {/* Left Sidebar Navigation */}
+      <Sidebar
+        activeTab={currentTab}
+        setActiveTab={setActiveTab}
+        stats={stats}
+        onSyncAll={handleSyncAllMaberr}
+        syncing={syncing}
+        onOpenImportModal={() => setIsImportModalOpen(true)}
+        currentUser={currentUser}
+        onLogout={handleLogout}
+      />
+
+      {/* Main Content Area */}
+      <main className="flex-1 lg:pl-64 w-full min-w-0 pb-12">
+        <TopHeader
+          activeTab={currentTab}
+          currentUser={currentUser}
+          onLogout={handleLogout}
+          onOpenNewOrderModal={() => setIsOrderModalOpen(true)}
+          onOpenImportModal={() => setIsImportModalOpen(true)}
+          onSyncAll={handleSyncAllMaberr}
+          syncing={syncing}
+          stats={stats}
+        />
+
+        <div className="px-4 sm:px-6 lg:px-8">
+        {isAdmin && currentTab === 'dashboard' && (
+          <DashboardTab
+            stats={stats}
+            orders={orders}
+            leads={leads}
+            onNavigate={(tab) => setActiveTab(tab)}
+            onBulkSendMaberr={handleBulkSendMaberr}
+            onSyncAll={handleSyncAllMaberr}
+            sendingMaberr={sendingMaberr}
+            syncing={syncing}
+            onOpenImportModal={() => setIsImportModalOpen(true)}
+          />
+        )}
+
+        {currentTab === 'leads' && (
+          <LeadsTab
+            leads={leads}
+            inventory={inventory}
+            onUpdateLead={handleUpdateLead}
+            onDeleteLead={handleDeleteLead}
+            onConvertLead={handleConvertLead}
+            onOpenNewLeadModal={() => setIsLeadModalOpen(true)}
+            onOpenWhatsAppModal={(target) => setWhatsAppModalTarget(target)}
+            currentUser={currentUser}
+          />
+        )}
+
+        {currentTab === 'orders' && (
+          <OrdersTab
+            orders={orders}
+            onUpdateOrder={handleUpdateOrder}
+            onDeleteOrder={handleDeleteOrder}
+            onSendToMaberr={handleSendToMaberr}
+            onSyncOrder={handleSyncOrder}
+            onBulkSendMaberr={handleBulkSendMaberr}
+            onSyncAll={handleSyncAllMaberr}
+            onOpenNewOrderModal={() => setIsOrderModalOpen(true)}
+            sendingMaberr={sendingMaberr}
+            syncing={syncing}
+            currentUser={currentUser}
+          />
+        )}
+
+        {currentTab === 'crm' && (
+          <CrmTab
+            orders={orders}
+            onOpenWhatsApp={(phone, name) => setWhatsAppModalTarget({ telephone: phone, nom: name })}
+          />
+        )}
+
+        {currentTab === 'products' && (
+          <ProductsTab showToast={showToast} currentUser={currentUser} onProductSaved={loadAllData} />
+        )}
+
+        {currentTab === 'inventory' && (
+          <InventoryTab
+            inventory={inventory}
+            onAddProduct={handleAddProduct}
+            onUpdateProduct={handleUpdateProduct}
+            onDeleteProduct={handleDeleteProduct}
+            onOpenNewProductModal={() => setIsProductModalOpen(true)}
+            currentUser={currentUser}
+          />
+        )}
+
+        {isAdmin && currentTab === 'finance' && (
+          <FinanceTab
+            orders={orders}
+            inventory={inventory}
+            stats={stats}
+          />
+        )}
+
+        {isAdmin && currentTab === 'media' && (
+          <MediaTab
+            mediaData={mediaData}
+            productAlbums={productAlbums}
+            stats={mediaStats}
+            loading={loading}
+            onRefresh={loadMedia}
+            onOpenNewModal={() => setIsMediaModalOpen(true)}
+            onDeleteMedia={handleDeleteMedia}
+            onRestoreMedia={handleRestoreMedia}
+            showToast={showToast}
+            inventory={inventory}
+          />
+        )}
+
+        {isAdmin && currentTab === 'team' && (
+          <TeamTab
+            team={team}
+            stats={stats}
+            onAddMember={handleAddTeamMember}
+            onDeleteMember={handleDeleteTeamMember}
+            onOpenNewAgentModal={() => setIsAgentModalOpen(true)}
+            currentUser={currentUser}
+            onShowToast={showToast}
+          />
+        )}
+
+        {isAdmin && currentTab === 'settings' && (
+          <SettingsTab
+            settings={settings}
+            onSaveSettings={handleSaveSettings}
+            onShowToast={showToast}
+          />
+        )}
+        </div>
+      </main>
+
+      {/* Modals */}
+      <NewLeadModal
+        isOpen={isLeadModalOpen}
+        onClose={() => setIsLeadModalOpen(false)}
+        onSave={handleCreateLead}
+        inventory={inventory}
+        cities={cities}
+        team={team}
+      />
+
+      <NewOrderModal
+        isOpen={isOrderModalOpen}
+        onClose={() => setIsOrderModalOpen(false)}
+        onSave={handleCreateOrder}
+        inventory={inventory}
+        cities={cities}
+      />
+
+      <NewProductModal
+        isOpen={isProductModalOpen}
+        onClose={() => setIsProductModalOpen(false)}
+        onSave={handleAddProduct}
+      />
+
+      <NewAgentModal
+        isOpen={isAgentModalOpen}
+        onClose={() => setIsAgentModalOpen(false)}
+        onSave={handleAddTeamMember}
+      />
+
+      <NewMediaModal
+        isOpen={isMediaModalOpen}
+        onClose={() => setIsMediaModalOpen(false)}
+        onAddMedia={handleCreateMedia}
+        inventory={inventory}
+      />
+
+      <WhatsAppModal
+        isOpen={Boolean(whatsAppModalTarget)}
+        onClose={() => setWhatsAppModalTarget(null)}
+        target={whatsAppModalTarget}
+        settings={settings}
+        onSendWhatsApp={handleSendLeadWhatsApp}
+      />
+
+      <ImportModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        onImportSuccess={loadAllData}
+        onShowToast={showToast}
+      />
+
+      {/* Floating Toast Notification */}
+      <Toast toast={toast} onClose={() => setToast(null)} />
+    </div>
+  );
+}
+
+export default App;

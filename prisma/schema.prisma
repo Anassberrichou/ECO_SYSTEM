@@ -1,0 +1,384 @@
+// ==============================================================================
+// ECO_SYSTEM PRO - Multi-Tenant SaaS Prisma Schema
+// Target Database: PostgreSQL
+// ==============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ------------------------------------------------------------------------------
+// TENANT / STORE MODEL
+// ------------------------------------------------------------------------------
+enum StoreStatus {
+  ACTIVE
+  SUSPENDED
+  TRIAL
+}
+
+enum StorePlan {
+  FREE_TRIAL
+  STARTER
+  PRO
+  ENTERPRISE
+}
+
+model Store {
+  id             String       @id @default(cuid())
+  slug           String       @unique // e.g. "boutique-casablanca"
+  name           String
+  status         StoreStatus  @default(TRIAL)
+  plan           StorePlan    @default(FREE_TRIAL)
+  trialEndsAt    DateTime?
+  subscriptionEnd DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  // Tenant-scoped relations
+  users          User[]
+  settings       StoreSettings?
+  leads          Lead[]
+  orders         Order[]
+  products       Product[]
+  inventoryItems InventoryItem[]
+  expenses       Expense[]
+  blacklistItems Blacklist[]
+  mediaItems     Media[]
+  logs           ActivityLog[]
+  customers      Customer[]
+  subscriptions  SubscriptionHistory[]
+
+  @@index([status])
+  @@index([slug])
+}
+
+// ------------------------------------------------------------------------------
+// USERS & RBAC (Role-Based Access Control)
+// ------------------------------------------------------------------------------
+enum UserRole {
+  SUPER_ADMIN // Platform owner (cross-tenant administrative capability)
+  STORE_ADMIN // Merchant owner / Manager of this store
+  AGENT       // Confirmation / Delivery agent
+}
+
+model User {
+  id           String      @id @default(cuid())
+  storeId      String
+  store        Store       @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  username     String
+  passwordHash String
+  nom          String
+  role         UserRole    @default(AGENT)
+  telephone    String?
+  statut       String      @default("Actif") // "Actif" | "Inactif"
+  teamRole     String?     // "Confirmation" | "Livraison" | etc.
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  assignedLeads Lead[]     @relation("AgentLeads")
+
+  // Username must be unique per store, allowing different stores to have an "admin" or "fatima"
+  @@unique([storeId, username])
+  @@index([storeId])
+  @@index([storeId, role])
+}
+
+// ------------------------------------------------------------------------------
+// STORE INTEGRATIONS & BUSINESS SETTINGS
+// ------------------------------------------------------------------------------
+model StoreSettings {
+  id                  String   @id @default(cuid())
+  storeId             String   @unique
+  store               Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  // Maberr Delivery Credentials
+  maberrApiToken      String?
+  maberrBaseUrl       String   @default("https://maberr.ma/apiclient")
+  autoSyncMaberr      Boolean  @default(true)
+  syncIntervalMinutes Int      @default(60)
+
+  // Green API (WhatsApp) Credentials
+  greenApiInstanceId  String?
+  greenApiToken       String?
+
+  // Financial defaults for Moroccan COD
+  fraisLivraisonLivre  Decimal  @default(38.00) @db.Decimal(10, 2)
+  fraisLivraisonRetour Decimal  @default(15.00) @db.Decimal(10, 2)
+  coutEmballage        Decimal  @default(5.00)  @db.Decimal(10, 2)
+
+  // WhatsApp Message Templates (Stored as JSON structure)
+  whatsappTemplates   Json?
+
+  updatedAt           DateTime @updatedAt
+}
+
+// ------------------------------------------------------------------------------
+// CUSTOMER CRM PROFILE (Extracted from Orders/Leads for clean multi-tenant CRM)
+// ------------------------------------------------------------------------------
+model Customer {
+  id              String      @id @default(cuid())
+  storeId         String
+  store           Store       @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  telephone       String
+  normalizedPhone String
+  nom             String?
+  ville           String?
+  adresse         String?
+  totalOrders     Int         @default(0)
+  deliveredOrders Int         @default(0)
+  returnedOrders  Int         @default(0)
+  canceledOrders  Int         @default(0)
+  trustScore      Int         @default(75) // Computed score 0-100
+  isBlacklisted   Boolean     @default(false)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  orders          Order[]
+  leads           Lead[]
+
+  @@unique([storeId, normalizedPhone])
+  @@index([storeId, normalizedPhone])
+}
+
+// ------------------------------------------------------------------------------
+// LEADS (PROSPECTS)
+// ------------------------------------------------------------------------------
+model Lead {
+  id               String    @id @default(cuid())
+  storeId          String
+  store            Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  date             String?   // Preserves existing "YYYY-MM-DD" or timestamp
+  nom              String
+  telephone        String
+  produit          String?
+  variante         String?
+  quantite         Int       @default(1)
+  prix             Decimal?  @db.Decimal(10, 2)
+  ville            String?
+  adresse          String?
+  commentaire      String?
+  source           String?   // e.g. "Google Sheets", "Facebook", "Manual"
+  agentUsername    String?   // Historical string reference
+  agentUserId      String?
+  assignedAgent    User?     @relation("AgentLeads", fields: [agentUserId], references: [id], onDelete: SetNull)
+  confirmation     String?   // "Nouveau", "Appel en cours", "Validé", "Annulé"
+  convertedOrderId String?
+  orderCode        String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  customerId       String?
+  customer         Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([storeId])
+  @@index([storeId, confirmation])
+  @@index([storeId, telephone])
+  @@index([storeId, createdAt])
+}
+
+// ------------------------------------------------------------------------------
+// ORDERS (EXPEDITIONS & MABERR TRACKING)
+// ------------------------------------------------------------------------------
+model Order {
+  id                String    @id @default(cuid())
+  storeId           String
+  store             Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  date              String?
+  codeSuivi         String?   // Maberr tracking code
+  destinataire      String
+  telephone         String
+  marchandise       String?
+  variante          String?
+  quantite          Int       @default(1)
+  prix              Decimal   @db.Decimal(10, 2)
+  ville             String?
+  adresse           String?
+  commentaire       String?
+  confirmation      String?
+  statut            String?   // Maberr raw status string e.g. "DELIVERED", "IN_TRANSIT"
+  statutLabel       String?   // Human-readable status label e.g. "Livré", "En transit"
+  interditOuvrir    Boolean   @default(false)
+  echange           Boolean   @default(false)
+  interditEssaie    Boolean   @default(false)
+  maberrSent        Boolean   @default(false)
+  lastSync          DateTime?
+  trackingHistory   Json?     // Array of tracking timeline events
+  importedFromSheet Boolean   @default(false)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  customerId        String?
+  customer          Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  // Tracking codes are unique per store (and across Maberr where assigned)
+  @@index([storeId])
+  @@index([storeId, codeSuivi])
+  @@index([storeId, telephone])
+  @@index([storeId, statut])
+  @@index([storeId, createdAt])
+}
+
+// ------------------------------------------------------------------------------
+// PRODUCTS & VARIANTS
+// ------------------------------------------------------------------------------
+model Product {
+  id              String           @id @default(cuid())
+  storeId         String
+  store           Store            @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  nom             String
+  sku             String?
+  categorie       String?
+  marque          String?
+  description     String?          @db.Text
+  prixAchat       Decimal          @default(0.00) @db.Decimal(10, 2)
+  prixVente       Decimal          @default(0.00) @db.Decimal(10, 2)
+  statut          String           @default("Actif")
+  imagePrincipale String?
+  images          Json?            // Array of image URLs
+  couleurs        Json?            // Array of colors e.g. ["Noir", "Blanc"]
+  tailles         Json?            // Array of sizes e.g. ["36", "37"]
+  variantes       ProductVariant[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([storeId])
+  @@index([storeId, sku])
+}
+
+model ProductVariant {
+  id        String   @id @default(cuid())
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  couleur   String?
+  taille    String?
+  stock     Int      @default(0)
+  sku       String?
+
+  @@index([productId])
+}
+
+// ------------------------------------------------------------------------------
+// INVENTORY
+// ------------------------------------------------------------------------------
+model InventoryItem {
+  id           String   @id @default(cuid())
+  storeId      String
+  store        Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  produit      String
+  variante     String?
+  stockInitial Int      @default(0)
+  prixVente    Decimal  @default(0.00) @db.Decimal(10, 2)
+  coutAchat    Decimal  @default(0.00) @db.Decimal(10, 2)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([storeId, produit, variante])
+  @@index([storeId])
+}
+
+// ------------------------------------------------------------------------------
+// EXPENSES & FINANCE
+// ------------------------------------------------------------------------------
+model Expense {
+  id            String   @id @default(cuid())
+  storeId       String
+  store         Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  date          String
+  type          String   // "ADS", "PACKAGING", "SALAIRE", "AUTRE"
+  source        String?  // "Facebook Ads", "TikTok Ads", etc.
+  montant       Decimal  @db.Decimal(10, 2)
+  description   String?
+  produit       String?
+  flowType      String?  // Optional cash flow tracking field from db.json
+  category      String?
+  initialAmount Decimal? @db.Decimal(10, 2)
+  frais         Decimal? @db.Decimal(10, 2)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([storeId])
+  @@index([storeId, type])
+  @@index([storeId, date])
+}
+
+// ------------------------------------------------------------------------------
+// BLACKLIST (BAD DEBTORS / RETURN SPAM)
+// ------------------------------------------------------------------------------
+model Blacklist {
+  id        String   @id @default(cuid())
+  storeId   String
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  telephone String
+  nom       String?
+  motif     String?
+  date      String?
+  createdAt DateTime @default(now())
+
+  @@unique([storeId, telephone])
+  @@index([storeId, telephone])
+}
+
+// ------------------------------------------------------------------------------
+// MEDIA LIBRARY
+// ------------------------------------------------------------------------------
+model Media {
+  id         String   @id @default(cuid())
+  storeId    String
+  store      Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  filename   String
+  title      String?
+  produit    String?
+  collection String?
+  storage    String?  @default("local")
+  altText    String?
+  url        String   @db.Text
+  sizeKB     Int?
+  dimensions String?
+  tags       Json?    // Array of tags
+  subtitle   String?
+  status     String?  @default("Actif")
+  uploadedAt DateTime @default(now())
+
+  @@index([storeId])
+}
+
+// ------------------------------------------------------------------------------
+// AUDIT LOGS
+// ------------------------------------------------------------------------------
+model ActivityLog {
+  id        String   @id @default(cuid())
+  storeId   String
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  action    String
+  details   String?  @db.Text
+  user      String?
+  timestamp DateTime @default(now())
+
+  @@index([storeId])
+  @@index([storeId, timestamp])
+}
+
+// ------------------------------------------------------------------------------
+// FUTURE SAAS BILLING & SUBSCRIPTIONS
+// ------------------------------------------------------------------------------
+model SubscriptionHistory {
+  id            String    @id @default(cuid())
+  storeId       String
+  store         Store     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  plan          StorePlan
+  amount        Decimal   @db.Decimal(10, 2)
+  currency      String    @default("MAD")
+  status        String    // "PAID", "PENDING", "FAILED"
+  paymentMethod String?   // "VIREMENT", "CMI", "STRIPE"
+  paymentRef    String?
+  startsAt      DateTime
+  expiresAt     DateTime
+  createdAt     DateTime  @default(now())
+
+  @@index([storeId])
+}

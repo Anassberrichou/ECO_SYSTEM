@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+client/node_modules/
+
+# Database & sensitive data
+data/database.sqlite
+data/database.sqlite-shm
+data/database.sqlite-wal
+data/backups/
+data/baileys_auth/
+data/db.json
+data/db.backup.json
+data/db_backup*.json
+
+# Environment variables
+.env
+.env.local
+.env.production
+
+# Build output
+client/dist/
+dist/
+
+# Logs
+*.log
+logs/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Visual Studio
+.vs/
+
+# Temp files
+check-db.js
+reset-db.js
+

@@ -1,0 +1,592 @@
+/**
+ * leadParser.js — WhatsApp Group Message → Lead Parser
+ * 
+ * Parses free-form Arabic/French/Darija text messages and extracts:
+ * nom, telephone, ville, adresse, produit, variante, prix
+ */
+
+const { MABERR_CITIES } = require('../constants');
+
+// ─── Arabic city name → French mapping ───────────────────────────────────────
+const ARABIC_TO_FRENCH_CITY = {
+  'الدار البيضاء': 'Casablanca',
+  'كازا': 'Casablanca',
+  'كازابلانكا': 'Casablanca',
+  'الرباط': 'RABAT',
+  'مراكش': 'Marrakech',
+  'فاس': 'Fes',
+  'فاس': 'Fes',
+  'طنجة': 'Tanger',
+  'مكناس': 'Meknès',
+  'أكادير': 'Agadir',
+  'وجدة': 'Oujda',
+  'القنيطرة': 'Kenitra',
+  'تطوان': 'Tetouan',
+  'سلا': 'Sale',
+  'سلة': 'Sale',
+  'تمارة': 'Temara',
+  'الجديدة': 'El jadida',
+  'الصويرة': 'Essaouira',
+  'آسفي': 'Safi',
+  'صفي': 'Safi',
+  'بني ملال': 'Beni Mellal',
+  'برشيد': 'Berrechid',
+  'سطات': 'Settat',
+  'الناظور': 'Nador',
+  'خريبكة': 'Khouribga',
+  'خنيفرة': 'Khenifra',
+  'تازة': 'Taza',
+  'العرائش': 'Laarache',
+  'خميسات': 'Khemisset',
+  'تيفلت': 'Tiflet',
+  'بن سليمان': 'Benslimane',
+  'الحسيمة': 'Al Hoceima',
+  'تاوريرت': 'Taourirt Oujda',
+  'المحمدية': 'Mohammedia',
+  'ازمور': 'Azemmour',
+  'أزمور': 'Azemmour',
+  'الفقيه بن صالح': 'Fquih Ben Salah',
+  'ورزازات': 'Ouarzazate',
+  'زاكورة': 'Zagoura',
+  'تنغير': 'Tinghir',
+  'ميدلت': 'Midelt',
+  'الراشيدية': 'Errachidia',
+  'العيون': 'Laayoune ( Ljanob )',
+  'الداخلة': 'Dakhla',
+  'تارودانت': 'Taroudant',
+  'تزنيت': 'Tiznit',
+  'كلميم': 'Guelmim',
+  'سيدي إفني': 'Sidi Ifni',
+  'قلعة السراغنة': 'El Kelaa Des Sraghna',
+  'ابن جرير': 'El Kelaa Des Sraghna',
+  'اليوسفية': 'Youssoufia',
+  'آسا': 'ASSA',
+  'الصخيرات': 'Skhirat',
+  'سيدي قاسم': 'Sidi Kacem',
+  'ازيلال': 'Azilal',
+  'افران': 'Ifran',
+  'بولمان': 'Boulman FES',
+  'جرسيف': 'Guercif',
+  'بركان': 'Berkane',
+  'الدريوش': 'Driouch',
+  'ميسور': 'Missour',
+  'بوعرفة': 'Bouarfa',
+  'فجيج': 'Figuig',
+  'ابو الجعد': 'Abou el Jaad',
+  'الخميسات': 'Khemisset',
+  'القصر الكبير': 'Ksar El Kebir',
+  'اصيلة': 'Assilah',
+  'الفنيدق': 'Fnideq',
+  'مرتيل': 'Martil',
+  'مديق': 'Mdiq',
+  'شفشاون': 'Chefchaouen',
+  'وزان': 'Ouazzane',
+  'صفرو': 'Sefrou',
+  'ازرو': 'Azrou',
+  'شيشاوة': 'Chichaoua',
+  'بن جرير': 'Benguerir',
+  'بنكرير': 'Benguerir',
+};
+
+// ─── Normalize text for fuzzy matching ───────────────────────────────────────
+function normalizeStr(str) {
+  return str
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '') // remove accents
+    .replace(/['\u2019\u2018]/g, '')  // remove apostrophes
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Build normalized city map once
+const NORMALIZED_CITIES = MABERR_CITIES.map(c => ({
+  original: c,
+  normalized: normalizeStr(c)
+}));
+
+/**
+ * Find best matching city from text using fuzzy/partial matching
+ * Returns { city: "Casablanca", index: 5, length: 10 } or null
+ */
+function findCity(text) {
+  const normalText = normalizeStr(text);
+
+  // 1. Check Arabic city names first
+  for (const [arabic, french] of Object.entries(ARABIC_TO_FRENCH_CITY)) {
+    if (text.includes(arabic)) {
+      const idx = text.indexOf(arabic);
+      return { city: french, index: idx, length: arabic.length, arabicText: arabic };
+    }
+  }
+
+  // 2. Try exact normalized match (longest match first to avoid "Sale" matching "Safi")
+  const sorted = [...NORMALIZED_CITIES].sort((a, b) => b.normalized.length - a.normalized.length);
+  
+  for (const { original, normalized } of sorted) {
+    const normIdx = normalText.indexOf(normalized);
+    if (normIdx !== -1) {
+      const before = normIdx === 0 ? ' ' : normalText[normIdx - 1];
+      if (/[\s,.\-\/|]/.test(before) || normIdx === 0) {
+        return { city: original, index: normIdx, length: normalized.length };
+      }
+    }
+  }
+
+  // 3. Fuzzy match: compare each word/bigram in text against normalized city names
+  // Split text into tokens (words and 2-word combos)
+  const tokens = normalText.split(/\s+/);
+  for (let i = 0; i < tokens.length; i++) {
+    const word1 = tokens[i];
+    const word2 = i + 1 < tokens.length ? tokens[i] + ' ' + tokens[i + 1] : null;
+    const word3 = i + 2 < tokens.length ? tokens[i] + ' ' + tokens[i + 1] + ' ' + tokens[i + 2] : null;
+
+    for (const { original, normalized } of sorted) {
+      if (normalized.length < 4) continue;
+      
+      // Check word1 against single-word cities
+      const cityWords = normalized.split(' ');
+      
+      // For single-word cities: check Levenshtein against each token
+      if (cityWords.length === 1 && word1.length >= 4) {
+        const dist = levenshtein(word1, normalized);
+        const maxDist = Math.floor(normalized.length * 0.25); // allow 25% error
+        if (dist <= maxDist && maxDist >= 1) {
+          const idx = normalText.indexOf(word1);
+          return { city: original, index: idx, length: word1.length };
+        }
+      }
+      
+      // For multi-word cities: check bigram/trigram
+      if (cityWords.length === 2 && word2) {
+        const dist = levenshtein(word2, normalized);
+        const maxDist = Math.floor(normalized.length * 0.2);
+        if (dist <= maxDist) {
+          const idx = normalText.indexOf(word1);
+          return { city: original, index: idx, length: word2.length };
+        }
+      }
+      if (cityWords.length === 3 && word3) {
+        const dist = levenshtein(word3, normalized);
+        const maxDist = Math.floor(normalized.length * 0.2);
+        if (dist <= maxDist) {
+          const idx = normalText.indexOf(word1);
+          return { city: original, index: idx, length: word3.length };
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Levenshtein distance for fuzzy matching
+ */
+function levenshtein(a, b) {
+  const m = a.length, n = b.length;
+  const dp = Array.from({ length: m + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => i === 0 ? j : j === 0 ? i : 0));
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] = a[i-1] === b[j-1] ? dp[i-1][j-1] : 1 + Math.min(dp[i-1][j], dp[i][j-1], dp[i-1][j-1]);
+    }
+  }
+  return dp[m][n];
+}
+
+/**
+ * Find best matching product from inventory
+ * Returns { produit, variante, prixVente } or null
+ */
+function findProduct(text, inventory) {
+  if (!inventory || inventory.length === 0) return null;
+  
+  const normalText = normalizeStr(text);
+  
+  // Get unique product names
+  const productNames = [...new Set(inventory.map(i => i.produit))];
+  
+  let bestMatch = null;
+  let bestScore = 0;
+
+  for (const produit of productNames) {
+    const normProd = normalizeStr(produit);
+    // Try word by word
+    const words = normProd.split(' ').filter(w => w.length > 2);
+    let matchCount = 0;
+    for (const word of words) {
+      if (normalText.includes(word)) matchCount++;
+    }
+    const score = words.length > 0 ? matchCount / words.length : 0;
+    if (score > bestScore && score >= 0.5) {
+      bestScore = score;
+      bestMatch = produit;
+    }
+  }
+  
+  return bestMatch;
+}
+
+/**
+ * Extract phone number from text (Moroccan format)
+ * Returns { phone, index, length } or null
+ */
+function extractPhone(text) {
+  // Moroccan phone: 06/07 + 8 digits, or +212/00212 variants
+  const phoneRegex = /(?:\+?212|00212)?[- ]?(?:0)?([67]\d{8})/g;
+  const match = phoneRegex.exec(text);
+  if (match) {
+    // Reconstruct as 0XXXXXXXXX
+    const digits = match[1]; // 8 digits after 6 or 7
+    const phone = '0' + digits;
+    return { phone, index: match.index, length: match[0].length, raw: match[0] };
+  }
+  return null;
+}
+
+/**
+ * Extract variante like "Rouge/42", "Noir 42", "safra 41", "42 Noir"
+ * Returns { variante, index, length } or null
+ */
+function extractVariante(text) {
+  if (!text) return null;
+
+  // Known colors in French and Moroccan Darija
+  const COLOR_WORDS = [
+    'noir', 'noire', 'blanc', 'blanche', 'rouge', 'bleu', 'bleue', 'vert', 'verte',
+    'gris', 'grise', 'marron', 'rose', 'beige', 'kaki', 'bordeaux', 'camel', 'jaune',
+    'orange', 'violet', 'gold', 'argent', 'silver',
+    // Darija
+    'kahla', 'khal', 'hamra', 'hmar', 'beida', 'byad', 'khadra', 'khdar',
+    'safra', 'asfar', 'zar9a', 'zre9', 'gri', 'ramadi'
+  ].join('|');
+
+  // 1. Color followed by size: "Noir 42", "rouge/43", "safra-41"
+  const colorThenSizeRegex = new RegExp(`\\b(${COLOR_WORDS})\\s*[\\/\\-\\s]\\s*(3[6-9]|4[0-8])\\b`, 'i');
+  const match1 = colorThenSizeRegex.exec(text);
+  if (match1) {
+    const rawColor = match1[1].toLowerCase();
+    // Normalize Darija color names if applicable
+    const colorMap = {
+      kahla: 'Noir', khal: 'Noir',
+      beida: 'Blanc', byad: 'Blanc',
+      hamra: 'Rouge', hmar: 'Rouge',
+      khadra: 'Vert', khdar: 'Vert',
+      safra: 'Jaune', asfar: 'Jaune',
+      zar9a: 'Bleu', zre9: 'Bleu',
+      gri: 'Gris', ramadi: 'Gris'
+    };
+    const color = colorMap[rawColor] || (rawColor.charAt(0).toUpperCase() + rawColor.slice(1));
+    const size = match1[2];
+    return { variante: `${color}/${size}`, index: match1.index, length: match1[0].length };
+  }
+
+  // 2. Size followed by color: "42 Noir", "43/rouge"
+  const sizeThenColorRegex = new RegExp(`\\b(3[6-9]|4[0-8])\\s*[\\/\\-\\s]\\s*(${COLOR_WORDS})\\b`, 'i');
+  const match2 = sizeThenColorRegex.exec(text);
+  if (match2) {
+    const size = match2[1];
+    const rawColor = match2[2].toLowerCase();
+    const colorMap = {
+      kahla: 'Noir', khal: 'Noir',
+      beida: 'Blanc', byad: 'Blanc',
+      hamra: 'Rouge', hmar: 'Rouge',
+      khadra: 'Vert', khdar: 'Vert',
+      safra: 'Jaune', asfar: 'Jaune',
+      zar9a: 'Bleu', zre9: 'Bleu',
+      gri: 'Gris', ramadi: 'Gris'
+    };
+    const color = colorMap[rawColor] || (rawColor.charAt(0).toUpperCase() + rawColor.slice(1));
+    return { variante: `${color}/${size}`, index: match2.index, length: match2[0].length };
+  }
+
+  // 3. Any word with slash/hyphen and size: "Navy/42", "Grey-41"
+  const generalVarianteRegex = /([A-Za-zÀ-ÿ]+)\s*[\/\-]\s*(3[6-9]|4[0-8])/;
+  const match3 = generalVarianteRegex.exec(text);
+  if (match3) {
+    const color = match3[1].charAt(0).toUpperCase() + match3[1].slice(1).toLowerCase();
+    const size = match3[2];
+    return { variante: `${color}/${size}`, index: match3.index, length: match3[0].length };
+  }
+
+  // 4. Pattern: just size number (36-48 range = shoe sizes)
+  const sizeOnlyRegex = /\b(3[6-9]|4[0-8])\b/;
+  const sizeMatch = sizeOnlyRegex.exec(text);
+  if (sizeMatch) {
+    return { variante: sizeMatch[1], index: sizeMatch.index, length: sizeMatch[0].length };
+  }
+  return null;
+}
+
+/**
+ * Extract custom price from text
+ * Returns { prix, index, length } or null
+ */
+function extractPrice(text) {
+  // Pattern: number followed by dh/DH/dirham, or "prix X", "taman X"
+  const priceRegex = /(?:prix|taman|prix[:\s]*|taman[:\s]*)?(\d{2,4})\s*(?:dh|DH|Dh|dirham|dirhams)?/gi;
+  
+  // Remove phone numbers first to avoid matching them
+  const textWithoutPhone = text.replace(/(?:\+?212|00212)?[- ]?(?:0)?[67]\d{8}/g, '');
+  
+  // Match explicit "prix X" or "X dh"
+  const explicitPrice = /(?:prix|taman)[:\s]*(\d{2,4})|(\d{2,4})\s*(?:dh|DH|Dh|dirham)/i.exec(textWithoutPhone);
+  if (explicitPrice) {
+    const price = parseInt(explicitPrice[1] || explicitPrice[2]);
+    if (price >= 50 && price <= 9999) {
+      return { prix: price, index: explicitPrice.index, length: explicitPrice[0].length };
+    }
+  }
+  
+  return null;
+}
+
+/**
+ * Extract address written after city or below city (or explicit adr:)
+ * Rule from user: "addres dima ghadi nab9a nkatbo mor ville wla tahto"
+ */
+function extractAddress(rawText, cityMatch, inventory) {
+  if (!rawText || !cityMatch) return null;
+
+  // 1. Explicit keyword: "adresse:", "adr:", "ladresse:"
+  const explicit = /(?:adresse?|adr|ladresse)[:\s]+(.+?)(?:\r?\n|$)/i.exec(rawText);
+  if (explicit && explicit[1].trim().length > 2) {
+    let adrContent = explicit[1].trim();
+    const vMatch = extractVariante(adrContent);
+    const pMatch = extractPhone(adrContent);
+    const prMatch = extractPrice(adrContent);
+    let stop = adrContent.length;
+    if (vMatch && vMatch.index < stop) stop = vMatch.index;
+    if (pMatch && pMatch.index < stop) stop = pMatch.index;
+    if (prMatch && prMatch.index < stop) stop = prMatch.index;
+    adrContent = adrContent.substring(0, stop).trim().replace(/[\s\-:,/]+$/, '');
+
+    // Stop at inventory product
+    if (inventory && inventory.length > 0) {
+      for (const item of inventory) {
+        const pIdx = adrContent.toLowerCase().indexOf(item.produit.toLowerCase());
+        if (pIdx > 0) {
+          adrContent = adrContent.substring(0, pIdx).trim().replace(/[\s\-:,/]+$/, '');
+        }
+      }
+    }
+
+    if (adrContent.length > 2) return adrContent;
+  }
+
+  // 2. Multiline message: check line with city and line below city ("tahto")
+  const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (lines.length > 1) {
+    let cityLineIdx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (findCity(lines[i])) {
+        cityLineIdx = i;
+        break;
+      }
+    }
+
+    if (cityLineIdx !== -1) {
+      const line = lines[cityLineIdx];
+      // Check if line has text after city ("mor ville")
+      let afterCity = '';
+      if (cityMatch.arabicText && line.includes(cityMatch.arabicText)) {
+        const parts = line.split(cityMatch.arabicText);
+        afterCity = (parts[1] || '').trim();
+      } else {
+        const m = findCity(line);
+        if (m) {
+          afterCity = line.substring(m.index + m.length).trim();
+        }
+      }
+      afterCity = afterCity.replace(/^[\s\-:,/]+/, '').trim();
+
+      // If text on the same line after city is substantial and not phone/variante/price
+      if (afterCity.length > 2 && !extractPhone(afterCity) && !extractVariante(afterCity) && !extractPrice(afterCity)) {
+        return afterCity;
+      }
+
+      // "Wla tahto" -> Check line immediately below city
+      if (cityLineIdx + 1 < lines.length) {
+        const nextLine = lines[cityLineIdx + 1].trim();
+        const isPhone = !!extractPhone(nextLine);
+        const isVariante = !!extractVariante(nextLine);
+        const isPrice = !!extractPrice(nextLine);
+        if (!isPhone && !isVariante && !isPrice && nextLine.length > 2) {
+          return nextLine;
+        }
+      }
+    }
+  }
+
+  // 3. Single-line message: check text immediately after city ("mor ville")
+  let cityEndPos = -1;
+  if (cityMatch.arabicText && rawText.includes(cityMatch.arabicText)) {
+    const idx = rawText.indexOf(cityMatch.arabicText);
+    cityEndPos = idx + cityMatch.arabicText.length;
+  } else {
+    const m = findCity(rawText);
+    if (m) {
+      cityEndPos = m.index + m.length;
+    }
+  }
+
+  if (cityEndPos !== -1 && cityEndPos < rawText.length) {
+    let afterText = rawText.substring(cityEndPos).trim();
+    afterText = afterText.replace(/^[\s\-:,/]+/, '').trim();
+
+    // Stop at next recognized token: variante, phone, price
+    const vMatch = extractVariante(afterText);
+    const pMatch = extractPhone(afterText);
+    const prMatch = extractPrice(afterText);
+
+    let stopIdx = afterText.length;
+    if (vMatch && vMatch.index < stopIdx) stopIdx = vMatch.index;
+    if (pMatch && pMatch.index < stopIdx) stopIdx = pMatch.index;
+    if (prMatch && prMatch.index < stopIdx) stopIdx = prMatch.index;
+
+    // Also stop before any known product
+    if (inventory && inventory.length > 0) {
+      for (const item of inventory) {
+        const pIdx = afterText.toLowerCase().indexOf(item.produit.toLowerCase());
+        if (pIdx !== -1 && pIdx < stopIdx) {
+          stopIdx = pIdx;
+        }
+      }
+    }
+
+    const candidate = afterText.substring(0, stopIdx).trim().replace(/[\s\-:,/]+$/, '');
+    if (candidate.length > 2) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Remove a segment from text by index + length
+ */
+function removeSegment(text, index, length) {
+  return (text.slice(0, index) + ' ' + text.slice(index + length)).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Main parser function
+ * @param {string} text - Raw WhatsApp message text
+ * @param {Array} inventory - Array of inventory items { produit, variante, prixVente }
+ * @returns {Object|null} - Parsed lead or null if parsing failed
+ */
+function parseLeadMessage(text, inventory) {
+  if (!text || text.trim().length < 5) return null;
+  
+  let remaining = text.trim();
+  const result = {};
+
+  // 1. Extract phone number
+  const phoneMatch = extractPhone(remaining);
+  if (!phoneMatch) return null; // Phone is mandatory
+  result.telephone = phoneMatch.phone;
+  remaining = removeSegment(remaining, phoneMatch.index, phoneMatch.length);
+
+  // 2. Extract variante (before city so size numbers don't confuse city parser)
+  const varianteMatch = extractVariante(remaining);
+  if (varianteMatch) {
+    result.variante = varianteMatch.variante;
+    remaining = removeSegment(remaining, varianteMatch.index, varianteMatch.length);
+  }
+
+  // 3. Extract custom price
+  const priceMatch = extractPrice(remaining);
+  if (priceMatch) {
+    result.prixCustom = priceMatch.prix;
+    remaining = removeSegment(remaining, priceMatch.index, priceMatch.length);
+  }
+
+  // 4. Find city & extract address (mor ville wla tahto)
+  const cityMatch = findCity(remaining);
+  if (cityMatch) {
+    result.ville = cityMatch.city;
+
+    // Extract address written after or below city
+    const extractedAddr = extractAddress(text, cityMatch, inventory);
+    if (extractedAddr) {
+      result.adresse = extractedAddr;
+      // Remove address words from remaining (Unicode-safe for Arabic + French)
+      const addrWords = new Set(extractedAddr.toLowerCase().split(/\s+/).map(w => w.trim()).filter(Boolean));
+      remaining = remaining.split(/\s+/).filter(w => !addrWords.has(w.toLowerCase())).join(' ');
+      // Also remove explicit keywords if present
+      remaining = remaining.replace(/(?:adresse?|adr|ladresse)[:\s]*/gi, ' ').replace(/\s+/g, ' ').trim();
+    } else {
+      result.adresse = result.ville; // Fallback: if no address provided, use ville
+    }
+
+    // Remove city text from remaining
+    if (cityMatch.arabicText) {
+      // Remove Arabic city text directly
+      remaining = remaining.replace(cityMatch.arabicText, ' ').replace(/\s+/g, ' ').trim();
+    } else {
+      // Remove using normalized index
+      const normRemaining = normalizeStr(remaining);
+      const cityNorm = normalizeStr(cityMatch.city);
+      const cityIdx = normRemaining.indexOf(cityNorm);
+      if (cityIdx !== -1) {
+        remaining = removeSegment(remaining, cityIdx, cityNorm.length);
+      }
+    }
+  }
+
+  // 5. Find product from inventory
+  const produitMatch = findProduct(remaining, inventory);
+  if (produitMatch) {
+    result.produit = produitMatch;
+    // Clean product name from address if it slipped in at the end
+    if (result.adresse && result.adresse.toLowerCase().endsWith(produitMatch.toLowerCase())) {
+      result.adresse = result.adresse.substring(0, result.adresse.toLowerCase().lastIndexOf(produitMatch.toLowerCase())).trim().replace(/[\s\-:,/]+$/, '');
+    }
+    // Remove product words from remaining
+    const normProd = normalizeStr(produitMatch);
+    const normRemaining = normalizeStr(remaining);
+    const prodIdx = normRemaining.indexOf(normProd);
+    if (prodIdx !== -1) {
+      remaining = removeSegment(remaining, prodIdx, normProd.length);
+    }
+  }
+
+  // 6. Find prix from inventory
+  if (result.produit) {
+    const inventoryItem = inventory.find(i => i.produit === result.produit);
+    if (inventoryItem) {
+      result.prix = result.prixCustom || inventoryItem.prixVente || 0;
+    }
+  }
+  if (!result.prix && result.prixCustom) {
+    result.prix = result.prixCustom;
+  }
+  
+  // 7. What's left is the nom (clean it up)
+  remaining = remaining
+    .replace(/[,\-|\/\\:;]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  
+  // Remove common filler words
+  const fillerWords = ['salam', 'bonjour', 'bghit', 'commande', 'merci', 'shokran', 'chokran', 'ok', 'wach', 'ha', 'ila'];
+  let nomWords = remaining.split(/\s+/).filter(w => {
+    const wn = normalizeStr(w);
+    return w.length > 1 && !fillerWords.includes(wn) && !/^\d+$/.test(w);
+  });
+  
+  result.nom = nomWords.slice(0, 3).join(' ') || 'Client';
+
+  return {
+    nom: result.nom || 'Client',
+    telephone: result.telephone,
+    ville: result.ville || '',
+    adresse: result.adresse || result.ville || '',
+    produit: result.produit || '',
+    variante: result.variante || '',
+    prix: result.prix || 0,
+  };
+}
+
+module.exports = { parseLeadMessage, findCity, extractPhone, extractVariante, extractPrice, extractAddress };

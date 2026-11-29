@@ -1,0 +1,1213 @@
+const express = require('express');
+const cors = require('cors');
+const path = require('path');
+const db = require('./db');
+const maberrService = require('./services/maberrService');
+const whatsappService = require('./services/whatsappService');
+const webhookService = require('./services/webhookService');
+const googleSheetSyncService = require('./services/googleSheetSyncService');
+const sheetQueueWorker = require('./services/sheetQueueWorker');
+const {
+  MABERR_STATUS_LABELS,
+  MABERR_STATUS_COLORS,
+  MABERR_STATUS_MESSAGES,
+  normalizeMaberrStatus,
+  FINAL_STATUSES,
+  MABERR_CITIES
+} = require('./constants');
+
+process.on('uncaughtException', (err) => {
+  console.error('⚠️ Uncaught Exception:', err);
+});
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('⚠️ Unhandled Rejection at:', promise, 'reason:', reason);
+});
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+const crypto = require('crypto');
+
+// Initialiser le WhatsApp Gateway Local (Baileys) au démarrage
+whatsappService.local.init().catch(e => console.error('Error initializing Local WhatsApp:', e));
+
+// ─── LEADS GROUP PARSER HOOK ──────────────────────────────────────────────
+const { parseLeadMessage } = require('./services/leadParser');
+
+// Set the callback on localWhatsAppService — called on every group message
+whatsappService.local.onLeadParsed = async (text, groupJid, msg) => {
+  try {
+    const settings = db.getSettings();
+    const inventory = db.data.inventory || [];
+    const products = typeof db.getProducts === 'function' ? db.getProducts() : (db.data.products || []);
+    const combinedCatalog = [
+      ...inventory,
+      ...products.map(p => ({ produit: p.nom, prixVente: p.prixVente, prefix: p.prefix }))
+    ];
+
+    const parsed = parseLeadMessage(text, combinedCatalog);
+    if (!parsed || !parsed.telephone) {
+      console.log('⚠️ [Leads Parser] Message ignoré (pas de téléphone détecté)');
+      return;
+    }
+
+    // Build lead object
+    const today = new Date();
+    const dateStr = `${String(today.getDate()).padStart(2,'0')}/${String(today.getMonth()+1).padStart(2,'0')}/${today.getFullYear()}`;
+    
+    const leadData = {
+      nom: parsed.nom,
+      telephone: parsed.telephone,
+      ville: parsed.ville,
+      adresse: parsed.adresse || parsed.ville,
+      produit: parsed.produit,
+      variante: parsed.variante,
+      prix: parsed.prix,
+      source: 'WhatsApp Groupe',
+      date: dateStr,
+      confirmation: 'Réserve',
+    };
+
+    const lead = db.addLead(leadData);
+    console.log(`✅ [Leads Parser] Lead créé: ${lead.nom} - ${lead.produit} - ${lead.ville} - ${lead.prix} DH`);
+
+    // Sync to Google Sheet
+    googleSheetSyncService.syncLead(lead).catch(e =>
+      console.error('❌ [Leads Parser] Erreur sync Google Sheet:', e.message)
+    );
+
+    // Send confirmation to group (with duplicate warning if applicable)
+    let confirmMsg = `✅ Lead enregistré!\n👤 *${lead.nom}*\n📱 ${lead.telephone}\n📦 ${lead.produit}${lead.variante ? ' - ' + lead.variante : ''}\n📍 ${lead.ville}\n💰 *${lead.prix} DH*`;
+    if (lead.isDuplicate) {
+      confirmMsg = `⚠️ *ATTENTION : DOUBLON DÉTECTÉ (<48h)*\n${lead.duplicateReason || 'Ce client a déjà commandé récemment.'}\n\n` + confirmMsg;
+    }
+    
+    if (whatsappService.local.sock && whatsappService.local.status === 'CONNECTED') {
+      await whatsappService.local.sock.sendMessage(groupJid, { text: confirmMsg });
+    }
+
+  } catch (err) {
+    console.error('❌ [Leads Parser] Erreur:', err.message);
+  }
+};
+
+// After WhatsApp connects, resolve the leads group JID from settings
+(async () => {
+  // Wait a bit for WhatsApp to connect
+  await new Promise(r => setTimeout(r, 8000));
+  const settings = db.getSettings();
+  if (settings.leadsGroupName && whatsappService.local.status === 'CONNECTED') {
+    await whatsappService.local.refreshLeadsGroupJid(settings.leadsGroupName);
+  }
+})();
+
+// ─── AUTO WHATSAPP ON STATUS CHANGE ──────────────────────────
+async function sendStatusWhatsApp(order, newStatus) {
+  try {
+    const settings = db.getSettings();
+    // STOP AUTO WHATSAPP ON STATUS: Do not send unless explicitly enabled
+    if (settings.autoWhatsAppOnStatus !== true) {
+      return;
+    }
+
+    // 🛡️ SÉCURITÉ 1: Ne JAMAIS envoyer de message aux anciennes commandes (plus de 3 jours)
+    if (order.createdAt || order.date) {
+      const parsedTime = new Date(order.createdAt || order.date).getTime();
+      if (!isNaN(parsedTime)) {
+        const daysOld = (Date.now() - parsedTime) / (1000 * 60 * 60 * 24);
+        if (daysOld > 3) {
+          console.log(`🛡️ [Auto-WA] Ignoré car ancienne commande (${Math.round(daysOld)}j): ${order.codeSuivi}`);
+          return;
+        }
+      }
+    }
+
+    // 🛡️ SÉCURITÉ 2: Ne jamais envoyer pour les statuts finaux anciens (Annulé, Retourné, Livré)
+    const normalized = normalizeMaberrStatus(newStatus);
+    if (['CANCELED', 'CANCELED_BY_VENDEUR', 'RETURNED', 'REFUSE'].includes(normalized)) {
+      console.log(`🛡️ [Auto-WA] Ignoré car statut d'annulation/retour: ${order.codeSuivi}`);
+      return;
+    }
+
+    // Check if there's a custom message in settings first, then fallback to default
+    const customMessages = settings.statusWhatsAppMessages || {};
+    const messageTemplate = customMessages[newStatus] || customMessages[normalized] || MABERR_STATUS_MESSAGES[normalized] || MABERR_STATUS_MESSAGES[newStatus];
+
+    if (!messageTemplate) {
+      console.log(`ℹ️ [Auto-WA] Pas de message configuré pour statut: ${newStatus} (normalisé: ${normalized})`);
+      return;
+    }
+
+    const phone = order.telephone;
+    if (!phone) {
+      console.log(`⚠️ [Auto-WA] Pas de téléphone pour commande ${order.codeSuivi}`);
+      return;
+    }
+
+    // Replace template variables
+    const message = messageTemplate
+      .replace(/\{nom\}/g, order.destinataire || 'Client')
+      .replace(/\{produit\}/g, order.marchandise || 'votre commande')
+      .replace(/\{code\}/g, order.codeSuivi || '')
+      .replace(/\{ville\}/g, order.ville || '')
+      .replace(/\{prix\}/g, String(order.prix || order.montantCOD || ''));
+
+    const result = await whatsappService.sendMessage(phone, message, settings);
+
+    if (result.success) {
+      console.log(`✅ [Auto-WA] Message envoyé pour ${order.codeSuivi} → ${newStatus} (${phone})`);
+      db.logAction("AUTO_WA_STATUS", `WhatsApp auto envoyé: ${order.codeSuivi} → ${newStatus} → ${phone}`);
+    } else {
+      console.error(`❌ [Auto-WA] Échec envoi ${order.codeSuivi}: ${result.message || result.error || 'unknown'}`);
+    }
+  } catch (err) {
+    console.error(`❌ [Auto-WA] Erreur pour ${order.codeSuivi}:`, err.message);
+  }
+}
+
+app.use(cors());
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
+// ─── SESSIONS & AUTHENTICATION MIDDLEWARES ───────────────────
+const sessions = new Map();
+
+function createSession(user) {
+  const token = 'maberr_' + crypto.randomBytes(24).toString('hex');
+  const session = {
+    userId: user.id,
+    username: user.username,
+    role: user.role,
+    nom: user.nom,
+    agentId: user.agentId || null,
+    telephone: user.telephone || '',
+    createdAt: Date.now()
+  };
+  sessions.set(token, session);
+  return token;
+}
+
+function optionalAuth(req, res, next) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (token && sessions.has(token)) {
+    req.user = sessions.get(token);
+  }
+  next();
+}
+
+function requireAuth(req, res, next) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (!token) {
+    return res.status(401).json({ success: false, message: 'Authentification requise.' });
+  }
+  const session = sessions.get(token);
+  if (!session) {
+    return res.status(401).json({ success: false, message: 'Session expirée. Veuillez vous reconnecter.' });
+  }
+  req.user = session;
+  next();
+}
+
+function requireAdmin(req, res, next) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (!token) {
+    return res.status(401).json({ success: false, message: 'Authentification requise.' });
+  }
+  const session = sessions.get(token);
+  if (!session) {
+    return res.status(401).json({ success: false, message: 'Session expirée.' });
+  }
+  if (session.role !== 'admin') {
+    return res.status(403).json({ success: false, message: 'Accès interdit: Réservé à l\'administrateur.' });
+  }
+  req.user = session;
+  next();
+}
+
+app.use(optionalAuth);
+
+// ─── AUTHENTICATION ROUTES ──────────────────────────────────
+app.post('/api/auth/login', (req, res) => {
+  try {
+    const { username, password } = req.body;
+    if (!username || !password) {
+      return res.status(400).json({ success: false, message: 'Nom d\'utilisateur et mot de passe requis.' });
+    }
+    const user = db.authenticate(username, password);
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Identifiant ou mot de passe incorrect.' });
+    }
+    const token = createSession(user);
+    db.logAction("AUTH_LOGIN", `Connexion réussie: ${user.username} (${user.role === 'admin' ? '👑 Admin' : '🎧 Agent'})`);
+    res.json({ success: true, token, user });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  const user = db.getUserById(req.user.userId);
+  if (!user) {
+    return res.status(404).json({ success: false, message: 'Utilisateur introuvable.' });
+  }
+  res.json({ success: true, user });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (token) sessions.delete(token);
+  res.json({ success: true, message: 'Déconnecté avec succès.' });
+});
+
+// ─── USER ACCOUNTS MANAGEMENT ───────────────────────────────
+app.get('/api/users', requireAdmin, (req, res) => {
+  res.json({ success: true, data: db.getUsers() });
+});
+
+app.post('/api/users', requireAdmin, (req, res) => {
+  try {
+    const newUser = db.addUser(req.body);
+    res.status(201).json({ success: true, data: newUser });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+app.put('/api/users/:id', requireAuth, (req, res) => {
+  try {
+    if (req.user.role !== 'admin' && req.user.userId !== req.params.id) {
+      return res.status(403).json({ success: false, message: 'Action non autorisée.' });
+    }
+    const updated = db.updateUser(req.params.id, req.body);
+    if (!updated) return res.status(404).json({ success: false, message: 'Utilisateur introuvable.' });
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+app.delete('/api/users/:id', requireAdmin, (req, res) => {
+  try {
+    const ok = db.deleteUser(req.params.id);
+    res.json({ success: ok });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// ─── DASHBOARD & METADATA ───────────────────────────────────
+app.get('/api/dashboard', (req, res) => {
+  try {
+    const stats = db.getDashboardStats();
+    res.json({ success: true, data: stats });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/cities', (req, res) => {
+  res.json({ success: true, count: MABERR_CITIES.length, data: MABERR_CITIES });
+});
+
+app.get('/api/statuses', (req, res) => {
+  res.json({
+    success: true,
+    labels: MABERR_STATUS_LABELS,
+    colors: MABERR_STATUS_COLORS,
+    finalStatuses: FINAL_STATUSES
+  });
+});
+
+// ─── LEADS ROUTES ───────────────────────────────────────────
+app.get('/api/leads', (req, res) => {
+  const leads = db.getLeads();
+  res.json({ success: true, data: leads });
+});
+
+app.post('/api/leads', (req, res) => {
+  try {
+    const lead = db.addLead(req.body);
+    // Background sync to Google Sheet
+    googleSheetSyncService.syncLead(lead).catch(e => console.error('Sheet Sync Lead Error:', e.message));
+    res.status(201).json({ success: true, data: lead });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+async function autoSendConvertedOrderToMaberr(conversionResult, settings) {
+  if (!conversionResult?.order) return null;
+  if (settings.autoSendMaberrOnValidate === false) return null;
+
+  const order = conversionResult.order;
+  if (order.maberrSent) return { success: true, code: order.codeSuivi, alreadySent: true };
+
+  const maberrRes = await maberrService.sendParcel(order, settings);
+  if (maberrRes.success) {
+    const finalCode = maberrRes.code || order.codeSuivi;
+    const updatedOrder = db.updateOrder(order.id, {
+      codeSuivi: finalCode,
+      statut: "NEW_PARCEL",
+      statutLabel: "🆕 En Attente",
+      maberrSent: true,
+      lastSync: new Date().toISOString()
+    });
+    if (conversionResult.lead && finalCode !== order.codeSuivi) {
+      db.updateLead(conversionResult.lead.id, { orderCode: finalCode });
+    }
+    conversionResult.order = updatedOrder || { ...order, codeSuivi: finalCode, maberrSent: true };
+    db.logAction("MABERR_SENT", `Colis ${finalCode} auto-expédié vers Maberr lors de validation (${order.ville})`);
+  } else {
+    db.logAction("MABERR_ERROR", `Échec auto-envoi Maberr pour ${order.codeSuivi}: ${maberrRes.message}`);
+  }
+  return maberrRes;
+}
+
+app.put('/api/leads/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const oldLead = db.getLeadById(id);
+    if (!oldLead) return res.status(404).json({ success: false, message: "Lead introuvable" });
+
+    const newValues = req.body;
+    const updatedLead = db.updateLead(id, newValues);
+
+    // Background sync to Google Sheet (if enabled)
+    googleSheetSyncService.updateLead(updatedLead).catch(e => console.error('Sheet Sync Lead Update Error:', e.message));
+
+    // If db.updateLead performed a conversion, grab it and auto-send to Maberr
+    const conversionResult = updatedLead.converted || null;
+    const settings = db.getSettings();
+    let maberrResult = null;
+    if (conversionResult?.order) {
+      maberrResult = await autoSendConvertedOrderToMaberr(conversionResult, settings);
+    }
+
+    // Automation 2: Auto WhatsApp message when Lead confirmation status changes
+    let whatsappResult = null;
+    const autoTriggers = ["Pas de reponse 1", "Pas de reponse 2", "Pas de reponse 3", "Att de répondre", "Valider", "Annuler"];
+    const isLeadAutoWaEnabled = settings.autoWhatsAppOnLeadStatus !== false;
+
+    if (isLeadAutoWaEnabled && newValues.confirmation && autoTriggers.includes(newValues.confirmation) && newValues.confirmation !== oldLead.confirmation) {
+      const trackingCode = conversionResult?.order?.codeSuivi || updatedLead.orderCode || '';
+      const templateKey = newValues.confirmation === 'Valider' ? 'Commande Validee' : newValues.confirmation;
+      whatsappResult = await whatsappService.sendReminder(
+        settings,
+        updatedLead.telephone,
+        updatedLead.nom,
+        updatedLead.produit,
+        templateKey,
+        trackingCode
+      );
+      if (whatsappResult.success) {
+        db.logAction("WHATSAPP_SENT", `Message WhatsApp auto (${newValues.confirmation}) envoyé à ${updatedLead.nom} (${updatedLead.telephone})`);
+      } else {
+        db.logAction("WHATSAPP_ERROR", `Échec WhatsApp auto (${newValues.confirmation}) pour ${updatedLead.nom}: ${whatsappResult.message}`);
+      }
+    }
+
+    res.json({
+      success: true,
+      data: updatedLead,
+      converted: conversionResult,
+      maberr: maberrResult,
+      whatsapp: whatsappResult
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.delete('/api/leads/:id', (req, res) => {
+  const success = db.deleteLead(req.params.id);
+  res.json({ success });
+});
+
+app.post('/api/leads/:id/convert', async (req, res) => {
+  try {
+    const result = db.convertLeadToOrder(req.params.id);
+    if (!result) return res.status(404).json({ success: false, message: "Lead introuvable ou erreur" });
+    const settings = db.getSettings();
+    const maberrResult = await autoSendConvertedOrderToMaberr(result, settings);
+
+    if (result.order) {
+      googleSheetSyncService.syncOrder(result.order).catch(e => console.error('Sheet Sync Order on Convert Error:', e.message));
+    }
+    if (result.lead) {
+      googleSheetSyncService.updateLead(result.lead).catch(e => console.error('Sheet Sync Lead on Convert Error:', e.message));
+    }
+    res.json({ success: true, ...result, maberr: maberrResult });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post('/api/leads/:id/send-whatsapp', async (req, res) => {
+  try {
+    const lead = db.getLeadById(req.params.id);
+    if (!lead) return res.status(404).json({ success: false, message: "Lead introuvable" });
+
+    const { etat, customMessage } = req.body;
+    const settings = db.getSettings();
+
+    let result;
+    if (customMessage) {
+      result = await whatsappService.sendMessage(
+        settings.greenApiInstanceId,
+        settings.greenApiToken,
+        lead.telephone,
+        customMessage
+      );
+    } else {
+      result = await whatsappService.sendReminder(
+        settings,
+        lead.telephone,
+        lead.nom,
+        lead.produit,
+        etat || lead.confirmation || "Pas de reponse 1"
+      );
+    }
+
+    if (result.success) {
+      db.logAction("WHATSAPP_SENT", `WhatsApp envoyé à ${lead.nom}`);
+    }
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ─── ORDERS ROUTES ──────────────────────────────────────────
+app.get('/api/orders', (req, res) => {
+  const orders = db.getOrders();
+  res.json({ success: true, data: orders });
+});
+
+app.post('/api/orders', (req, res) => {
+  try {
+    const order = db.addOrder(req.body);
+    // Background sync to Google Sheet
+    googleSheetSyncService.syncOrder(order).catch(e => console.error('Sheet Sync Order Error:', e.message));
+    res.status(201).json({ success: true, data: order });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+app.put('/api/orders/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const oldOrder = db.getOrderById(id);
+    if (!oldOrder) return res.status(404).json({ success: false, message: "Commande introuvable" });
+
+    const newValues = req.body;
+    const updatedOrder = db.updateOrder(id, newValues);
+
+    // Background sync to Google Sheet
+    googleSheetSyncService.updateOrderStatus(updatedOrder).catch(e => console.error('Sheet Sync Order Update Error:', e.message));
+
+    // WhatsApp reminder for orders if status is 'Pas de reponse 1/2/3'
+    let whatsappResult = null;
+    const reminderTriggers = ["Pas de reponse 1", "Pas de reponse 2", "Pas de reponse 3"];
+    if (reminderTriggers.includes(newValues.confirmation) && newValues.confirmation !== oldOrder.confirmation) {
+      const settings = db.getSettings();
+      whatsappResult = await whatsappService.sendReminder(
+        settings,
+        updatedOrder.telephone,
+        updatedOrder.destinataire,
+        updatedOrder.marchandise,
+        newValues.confirmation
+      );
+    }
+
+    // 🔔 Auto WhatsApp on Maberr status change (manual or API edit)
+    if (newValues.statut && newValues.statut !== oldOrder.statut) {
+      sendStatusWhatsApp(updatedOrder, newValues.statut).catch(e => console.error('Auto-WA manual update error:', e.message));
+    }
+
+    res.json({ success: true, data: updatedOrder, whatsapp: whatsappResult });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.delete('/api/orders/:id', (req, res) => {
+  const success = db.deleteOrder(req.params.id);
+  res.json({ success });
+});
+
+// Send single order to Maberr
+app.post('/api/orders/:id/send-maberr', async (req, res) => {
+  try {
+    const order = db.getOrderById(req.params.id);
+    if (!order) return res.status(404).json({ success: false, message: "Commande introuvable" });
+
+    const settings = db.getSettings();
+    const result = await maberrService.sendParcel(order, settings);
+
+    if (result.success) {
+      const updated = db.updateOrder(order.id, {
+        codeSuivi: result.code || order.codeSuivi,
+        statut: "NEW_PARCEL",
+        statutLabel: "🆕 En Attente",
+        maberrSent: true,
+        lastSync: new Date().toISOString(),
+        trackingHistory: [
+          ...(order.trackingHistory || []),
+          { status: "NEW_PARCEL", label: "🆕 En Attente", date: new Date().toISOString() }
+        ]
+      });
+      db.logAction("MABERR_SENT", `Colis ${updated.codeSuivi} expédié vers Maberr (${updated.ville})`);
+      // Background sync updated code and status to Google Sheet
+      googleSheetSyncService.updateOrderStatus(updated).catch(e => console.error('Sheet Sync Maberr Sent Error:', e.message));
+      res.json({ success: true, data: updated, result });
+    } else {
+      db.logAction("MABERR_ERROR", `Échec envoi colis ${order.codeSuivi}: ${result.message}`);
+      res.status(400).json({ success: false, message: result.message, raw: result.raw });
+    }
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Bulk send validated unsent orders to Maberr
+app.post('/api/orders/bulk-send-maberr', async (req, res) => {
+  try {
+    const orders = db.getOrders();
+    const settings = db.getSettings();
+
+    // Filter orders: confirmation == 'Valider' and not yet sent or status empty
+    const eligibleOrders = orders.filter(o => o.confirmation === 'Valider' && !o.maberrSent);
+
+    let sent = 0;
+    let errors = 0;
+    const details = [];
+
+    for (const order of eligibleOrders) {
+      const result = await maberrService.sendParcel(order, settings);
+      if (result.success) {
+        db.updateOrder(order.id, {
+          codeSuivi: result.code || order.codeSuivi,
+          statut: "NEW_PARCEL",
+          statutLabel: "🆕 En Attente",
+          maberrSent: true,
+          lastSync: new Date().toISOString()
+        });
+        sent++;
+        details.push({ id: order.id, code: result.code, status: "OK" });
+      } else {
+        errors++;
+        details.push({ id: order.id, code: order.codeSuivi, status: "ERROR", error: result.message });
+      }
+      await new Promise(r => setTimeout(r, 300));
+    }
+
+    db.logAction("MABERR_BULK_SEND", `Envoi groupé: ${sent} envoyés, ${errors} erreurs.`);
+    res.json({ success: true, sent, errors, total: eligibleOrders.length, details });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Sync single order tracking with Maberr
+app.post('/api/orders/:id/sync', async (req, res) => {
+  try {
+    const order = db.getOrderById(req.params.id);
+    if (!order) return res.status(404).json({ success: false, message: "Commande introuvable" });
+
+    const settings = db.getSettings();
+    const result = await maberrService.trackParcel(order.codeSuivi, settings);
+
+    if (result.success) {
+      const history = order.trackingHistory || [];
+      const statusChanged = order.statut !== result.rawStatus;
+      if (statusChanged) {
+        history.push({
+          status: result.rawStatus,
+          label: result.friendlyLabel,
+          date: new Date().toISOString()
+        });
+      }
+
+      const updated = db.updateOrder(order.id, {
+        statut: result.rawStatus,
+        statutLabel: result.friendlyLabel,
+        lastSync: new Date().toISOString(),
+        trackingHistory: history
+      });
+
+      // Background sync new status to Google Sheet
+      googleSheetSyncService.updateOrderStatus(updated).catch(e => console.error('Sheet Sync Order Maberr Error:', e.message));
+
+      // 🔔 Auto WhatsApp on status change
+      if (statusChanged) {
+        sendStatusWhatsApp(updated, result.rawStatus).catch(e => console.error('Auto-WA single sync error:', e.message));
+      }
+
+      res.json({ success: true, data: updated, result });
+    } else {
+      res.status(400).json({ success: false, message: result.message });
+    }
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+async function applyMaberrSyncUpdates(syncResult, { delayWhatsAppMs = 0 } = {}) {
+  if (!syncResult || !Array.isArray(syncResult.details)) return;
+  for (const item of syncResult.details) {
+    const order = db.getOrderById(item.orderId);
+    if (order && item.changed) {
+      const history = order.trackingHistory || [];
+      history.push({
+        status: item.newStatus,
+        label: item.newLabel,
+        date: new Date().toISOString()
+      });
+      const updated = db.updateOrder(item.orderId, {
+        statut: item.newStatus,
+        statutLabel: item.newLabel,
+        lastSync: new Date().toISOString(),
+        trackingHistory: history
+      });
+
+      // 🔔 Auto WhatsApp on status change (if enabled in settings)
+      try {
+        await sendStatusWhatsApp(updated, item.newStatus);
+        if (delayWhatsAppMs > 0) {
+          await new Promise(r => setTimeout(r, delayWhatsAppMs));
+        }
+      } catch (e) {
+        console.error('Auto-WA sync error:', e.message);
+      }
+    }
+  }
+}
+
+// Bulk sync all active orders from Maberr
+app.post('/api/orders/bulk-sync-maberr', async (req, res) => {
+  try {
+    const orders = db.getOrders();
+    const settings = db.getSettings();
+
+    const result = await maberrService.syncOrders(orders, settings);
+    await applyMaberrSyncUpdates(result);
+
+    db.logAction("MABERR_BULK_SYNC", `Synchronisation Maberr: ${result.updated} statuts mis à jour, ${result.errors} erreurs.`);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ─── INVENTORY ROUTES ───────────────────────────────────────
+app.get('/api/inventory', (req, res) => {
+  const items = db.getInventoryWithCalculations();
+  res.json({ success: true, data: items });
+});
+
+app.post('/api/inventory', (req, res) => {
+  try {
+    const item = db.addInventoryItem(req.body);
+    // Background sync to Google Sheet
+    googleSheetSyncService.syncInventory(item).catch(e => console.error('Sheet Sync Inventory Error:', e.message));
+    res.status(201).json({ success: true, data: item });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+app.put('/api/inventory/:id', (req, res) => {
+  const item = db.updateInventoryItem(req.params.id, req.body);
+  if (!item) return res.status(404).json({ success: false, message: "Produit introuvable" });
+  // Background sync to Google Sheet
+  googleSheetSyncService.syncInventory(item).catch(e => console.error('Sheet Sync Inventory Update Error:', e.message));
+  res.json({ success: true, data: item });
+});
+
+app.delete('/api/inventory/:id', (req, res) => {
+  const success = db.deleteInventoryItem(req.params.id);
+  res.json({ success });
+});
+
+// ─── TEAM ROUTES ────────────────────────────────────────────
+app.get('/api/team', (req, res) => {
+  const team = db.getTeam();
+  res.json({ success: true, data: team });
+});
+
+app.post('/api/team', (req, res) => {
+  const member = db.addTeamMember(req.body);
+  res.status(201).json({ success: true, data: member });
+});
+
+app.put('/api/team/:id', (req, res) => {
+  const member = db.updateTeamMember(req.params.id, req.body);
+  if (!member) return res.status(404).json({ success: false, message: "Agent introuvable" });
+  res.json({ success: true, data: member });
+});
+
+// ─── MEDIA ROUTES ───────────────────────────────────────────
+app.get('/api/media', (req, res) => {
+  const { query, collection, storage } = req.query;
+  const result = db.getMedia(query, collection, storage);
+  res.json({ success: true, data: result.items, productAlbums: result.productAlbums, stats: result.stats });
+});
+
+app.post('/api/media', (req, res) => {
+  try {
+    const item = db.addMedia(req.body);
+    res.status(201).json({ success: true, data: item });
+  } catch (err) {
+    console.error('Error adding media:', err.message);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.put('/api/media/:id', (req, res) => {
+  const item = db.updateMedia(req.params.id, req.body);
+  if (!item) return res.status(404).json({ success: false, message: "Asset introuvable" });
+  res.json({ success: true, data: item });
+});
+
+app.delete('/api/media/:id', (req, res) => {
+  const permanent = req.query.permanent === 'true';
+  const success = db.deleteMedia(req.params.id, permanent);
+  res.json({ success });
+});
+
+app.post('/api/media/:id/restore', (req, res) => {
+  const item = db.restoreMedia(req.params.id);
+  if (!item) return res.status(404).json({ success: false, message: "Asset introuvable" });
+  res.json({ success: true, data: item });
+});
+
+// ─── SETTINGS & INTEGRATIONS ────────────────────────────────
+app.get('/api/settings', (req, res) => {
+  const settings = db.getSettings();
+  res.json({ success: true, data: settings });
+});
+
+app.put('/api/settings', (req, res) => {
+  const updated = db.updateSettings(req.body);
+  res.json({ success: true, data: updated });
+});
+
+app.post('/api/settings/test-maberr', async (req, res) => {
+  const settings = { ...db.getSettings(), ...req.body };
+  const result = await maberrService.testConnection(settings);
+  res.json(result);
+});
+
+// 🟢 WHATSAPP GATEWAY LOCAL (Baileys) ENDPOINTS
+app.get('/api/whatsapp/status', (req, res) => {
+  res.json({ success: true, ...whatsappService.local.getStatus() });
+});
+
+app.post('/api/whatsapp/connect', async (req, res) => {
+  whatsappService.local.connect().catch(e => console.error('Connect error:', e));
+  res.json({ success: true, message: "Connexion initiée...", ...whatsappService.local.getStatus() });
+});
+
+app.post('/api/whatsapp/disconnect', async (req, res) => {
+  const result = await whatsappService.local.disconnect();
+  res.json(result);
+});
+
+app.post('/api/whatsapp/send', async (req, res) => {
+  const { phone, message } = req.body;
+  const result = await whatsappService.sendMessage(null, null, phone, message);
+  res.json(result);
+});
+
+app.post('/api/settings/test-whatsapp', async (req, res) => {
+  const { phone, message } = req.body;
+  const settings = { ...db.getSettings(), ...req.body };
+
+  const testMessage = message || "Salam! Ceci est un test de connexion WhatsApp Maberr COD Pro.";
+  const result = await whatsappService.sendMessage(
+    settings.greenApiInstanceId,
+    settings.greenApiToken,
+    phone,
+    testMessage
+  );
+  res.json(result);
+});
+
+app.post('/api/settings/test-google-sheet', async (req, res) => {
+  const webhookUrl = (req.body && req.body.url) || db.getSettings().googleSheetWebhookUrl;
+  if (!webhookUrl) {
+    return res.json({ success: false, message: "URL Google Sheet Webhook non renseignée." });
+  }
+
+  try {
+    const axios = require('axios');
+    const resp = await axios.get(webhookUrl, { timeout: 10000, maxRedirects: 5 });
+    if (resp.status >= 200 && resp.status < 400) {
+      return res.json({ success: true, message: "Connexion réussie avec Google Sheet !" });
+    }
+    return res.json({ success: false, message: `Code retour inattendu: ${resp.status}` });
+  } catch (e) {
+    return res.json({ success: false, message: `Erreur de connexion: ${e.message}` });
+  }
+});
+
+// ─── LEADS GROUP ROUTES ──────────────────────────────────────────────────────
+
+// Get all WhatsApp groups (for dropdown in UI)
+app.get('/api/whatsapp/groups', async (req, res) => {
+  try {
+    const groups = await whatsappService.local.getGroups();
+    res.json({ success: true, data: groups });
+  } catch (err) {
+    res.json({ success: false, message: err.message, data: [] });
+  }
+});
+
+// Set leads group by name → find JID + save to settings
+app.post('/api/whatsapp/leads-group', async (req, res) => {
+  const { groupName } = req.body;
+  if (!groupName) return res.json({ success: false, message: 'Nom du groupe manquant.' });
+  
+  try {
+    const settings = db.getSettings();
+    settings.leadsGroupName = groupName.trim();
+    db.updateSettings(settings);
+    
+    // Try to resolve JID
+    const jid = await whatsappService.local.refreshLeadsGroupJid(groupName.trim());
+    
+    if (jid) {
+      res.json({ success: true, message: `Groupe configuré: "${groupName}" ✅`, jid });
+    } else {
+      res.json({ 
+        success: false, 
+        message: `Groupe "${groupName}" non trouvé. Vérifiez le nom exact (majuscules comprises).`,
+        saved: true // name is saved, will retry on next connection
+      });
+    }
+  } catch (err) {
+    res.json({ success: false, message: err.message });
+  }
+});
+
+// Test: parse a sample message
+app.post('/api/whatsapp/parse-lead-test', (req, res) => {
+  const { text } = req.body;
+  if (!text) return res.json({ success: false, message: 'Texte manquant.' });
+  const inventory = db.data.inventory || [];
+  const products = typeof db.getProducts === 'function' ? db.getProducts() : (db.data.products || []);
+  const combinedCatalog = [
+    ...inventory,
+    ...products.map(p => ({ produit: p.nom, prixVente: p.prixVente, prefix: p.prefix }))
+  ];
+  const result = parseLeadMessage(text, combinedCatalog);
+  res.json({ success: !!result, data: result });
+});
+
+// ─── LOGS ROUTE ─────────────────────────────────────────────
+app.get('/api/logs', (req, res) => {
+  const logs = db.getLogs();
+  res.json({ success: true, data: logs });
+});
+
+// ─── DATA IMPORT ROUTES (Google Sheet & JSON) ───────────────
+const importerService = require('./services/importer');
+
+app.post('/api/import/google-sheet-url', async (req, res) => {
+  try {
+    const { sheetUrl } = req.body;
+    if (!sheetUrl) return res.status(400).json({ success: false, message: "URL Google Sheet manquante." });
+    const result = await importerService.importFromGoogleSheetUrl(sheetUrl);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post('/api/import/json', (req, res) => {
+  try {
+    const result = importerService.importFromJSON(req.body);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/import/apps-script-code', (req, res) => {
+  const protocol = req.protocol;
+  const host = req.get('host');
+  const serverUrl = `${protocol}://${host}`;
+  const code = importerService.getAppsScriptSnippet(serverUrl);
+  res.json({ success: true, code });
+});
+
+// ─── 🛡️ BLACKLIST & CLIENT SCORING API ───────────────────────
+app.get('/api/blacklist', (req, res) => {
+  const list = db.getBlacklist();
+  res.json({ success: true, data: list });
+});
+
+app.post('/api/blacklist', (req, res) => {
+  try {
+    const entry = db.addToBlacklist(req.body);
+    res.status(201).json({ success: true, data: entry });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+app.delete('/api/blacklist/:id', (req, res) => {
+  const success = db.deleteFromBlacklist(req.params.id);
+  res.json({ success });
+});
+
+app.get('/api/clients/trust-score/:phone', (req, res) => {
+  const score = db.getClientTrustScore(req.params.phone);
+  res.json({ success: true, data: score });
+});
+
+// ─── 💰 EXPENSES & ADVANCED FINANCIAL API ────────────────────
+app.get('/api/expenses', (req, res) => {
+  const expenses = db.getExpenses();
+  res.json({ success: true, data: expenses });
+});
+
+app.post('/api/expenses', (req, res) => {
+  try {
+    const expense = db.addExpense(req.body);
+    res.status(201).json({ success: true, data: expense });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+app.delete('/api/expenses/:id', (req, res) => {
+  const success = db.deleteExpense(req.params.id);
+  res.json({ success });
+});
+
+app.post('/api/expenses/import-viper', (req, res) => {
+  try {
+    const transactions = req.body.transactions || [];
+    const updated = db.importViperTransactions(transactions);
+    res.json({ success: true, count: transactions.length, data: updated });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/finance/advanced', (req, res) => {
+  try {
+    const data = db.getFinancialOverview();
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ─── 👟 PRODUITS (PRODUCTS MANAGEMENT API) ────────────────────
+app.get('/api/products', (req, res) => {
+  try {
+    const products = db.getProducts();
+    const stats = db.getProductsStats();
+    res.json({ success: true, data: products, stats });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/products/:id', (req, res) => {
+  try {
+    const product = db.getProductById(req.params.id);
+    if (!product) return res.status(404).json({ success: false, message: 'Produit introuvable' });
+    res.json({ success: true, data: product });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post('/api/products', (req, res) => {
+  try {
+    const newProduct = db.addProduct(req.body);
+    const stats = db.getProductsStats();
+    res.status(201).json({ success: true, data: newProduct, stats });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+app.put('/api/products/:id', (req, res) => {
+  try {
+    const updated = db.updateProduct(req.params.id, req.body);
+    if (!updated) return res.status(404).json({ success: false, message: 'Produit introuvable' });
+    const stats = db.getProductsStats();
+    res.json({ success: true, data: updated, stats });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+app.patch('/api/products/:id/toggle-status', (req, res) => {
+  try {
+    const updated = db.toggleProductStatus(req.params.id);
+    if (!updated) return res.status(404).json({ success: false, message: 'Produit introuvable' });
+    const stats = db.getProductsStats();
+    res.json({ success: true, data: updated, stats });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+app.delete('/api/products/:id', (req, res) => {
+  try {
+    const success = db.deleteProduct(req.params.id);
+    const stats = db.getProductsStats();
+    res.json({ success, stats });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+// ─── E-COMMERCE WEBHOOKS (YOUCAN & SHOPIFY) ───────────────────
+app.post('/api/webhooks/youcan', async (req, res) => {
+  try {
+    const settings = db.getSettings();
+    const result = await webhookService.processYouCanWebhook(req.body, settings);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post('/api/webhooks/shopify', async (req, res) => {
+  try {
+    const settings = db.getSettings();
+    const result = await webhookService.processShopifyWebhook(req.body, settings);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/webhooks/logs', (req, res) => {
+  res.json({ success: true, data: webhookService.getWebhookLogs() });
+});
+
+app.post('/api/webhooks/test', async (req, res) => {
+  try {
+    const { platform } = req.body;
+    const settings = db.getSettings();
+    const randomNum = Math.floor(1000 + Math.random() * 9000);
+
+    let result;
+    if (platform === 'shopify') {
+      const mockShopify = {
+        id: randomNum,
+        order_number: `#SH-${randomNum}`,
+        total_price: '499.00',
+        note: 'Test automatique Shopify COD',
+        shipping_address: {
+          first_name: 'Youssef',
+          last_name: 'Bennani',
+          phone: '0661234567',
+          city: 'Casablanca',
+          address1: 'Boulevard d\'Anfa, N° 120'
+        },
+        line_items: [
+          { title: 'Asics Gel Kayano 14', variant_title: 'Noir 43', quantity: 1, price: '499.00' }
+        ]
+      };
+      result = await webhookService.processShopifyWebhook(mockShopify, settings);
+    } else {
+      const mockYouCan = {
+        id: randomNum,
+        number: `YC-${randomNum}`,
+        total_price: 390,
+        note: 'Livrer l\'après-midi svp',
+        customer: {
+          first_name: 'Khadija',
+          last_name: 'El Idrissi',
+          phone: '0678912345'
+        },
+        shipping_address: {
+          city: 'Marrakech',
+          address1: 'Guéliz, Résidence Al Manar'
+        },
+        order_items: [
+          { name: 'Montre Smartwatch Ultra', variant_title: 'Orange', quantity: 1, price: 390 }
+        ]
+      };
+      result = await webhookService.processYouCanWebhook(mockYouCan, settings);
+    }
+
+    res.json({ success: true, simulated: platform || 'youcan', result });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ─── STATIC FRONTEND SERVING ────────────────────────────────
+const clientDist = path.resolve(__dirname, '..', 'client', 'dist');
+app.use(express.static(clientDist));
+
+app.use((req, res) => {
+  if (req.path.startsWith('/api')) {
+    return res.status(404).json({ error: 'Endpoint introuvable' });
+  }
+  const fs = require('fs');
+  if (fs.existsSync(path.join(clientDist, 'index.html'))) {
+    return res.sendFile('index.html', { root: clientDist }, (err) => {
+      if (err && !res.headersSent) {
+        res.status(500).send('Erreur lors du chargement de la page.');
+      }
+    });
+  }
+  res.send('Maberr COD Pro API Server Running');
+});
+
+// Periodic background auto-sync every 30 minutes if enabled
+setInterval(async () => {
+  try {
+    const settings = db.getSettings();
+    if (settings.autoSyncMaberr !== false) {
+      console.log('⏰ Auto-syncing orders with Maberr API (30 min)...');
+      const orders = db.getOrders();
+      const res = await maberrService.syncOrders(orders, settings);
+      if (res.updated > 0) {
+        await applyMaberrSyncUpdates(res, { delayWhatsAppMs: 2000 });
+        db.logAction("MABERR_AUTO_SYNC", `Auto-sync (30 min): ${res.updated} statuts mis à jour depuis Maberr.`);
+        console.log(`✅ Auto-sync: ${res.updated} status updated and saved.`);
+      }
+    }
+  } catch (e) {
+    console.error('Auto-sync error:', e.message);
+  }
+}, 30 * 60 * 1000); // Every 30 minutes
+
+app.listen(PORT, () => {
+  console.log(`🚀 Maberr COD Pro server running on http://localhost:${PORT}`);
+
+  // 🔄 Démarrage de la file d'attente de synchronisation Google Sheet
+  sheetQueueWorker.start();
+
+  // 💾 Backup auto SQLite quotidien (toutes les 24 heures)
+  const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
+  try {
+    db.backupDatabase();
+  } catch (e) {
+    console.error('Backup initial warning:', e.message);
+  }
+
+  setInterval(() => {
+    try {
+      console.log('⏰ Exécution du backup quotidien de la base SQLite...');
+      db.backupDatabase();
+    } catch (err) {
+      console.error('❌ Erreur lors du backup automatique SQLite:', err.message);
+    }
+  }, TWENTY_FOUR_HOURS);
+});

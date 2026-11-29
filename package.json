@@ -1,0 +1,40 @@
+{
+  "name": "maberr-cod-web",
+  "version": "1.0.0",
+  "description": "Application Web E-commerce COD Maroc - Maberr Delivery & Green API WhatsApp",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "build": "cd client && npm.cmd run build",
+    "dev:server": "node server/index.js",
+    "dev:client": "cd client && npm.cmd run dev",
+    "prisma:generate": "prisma generate",
+    "prisma:push": "prisma db push",
+    "migrate:dry-run": "node scripts/migration_dry_run.js",
+    "migrate:postgres": "node scripts/migrate_to_postgres.js"
+  },
+  "keywords": [
+    "cod",
+    "morocco",
+    "maberr",
+    "whatsapp",
+    "green-api",
+    "ecommerce"
+  ],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.0-rc14",
+    "axios": "^1.20.0",
+    "better-sqlite3": "^13.2.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.3",
+    "express": "^5.2.1",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@prisma/client": "^5.22.0",
+    "prisma": "^5.22.0"
+  }
+}
