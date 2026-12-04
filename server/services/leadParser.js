@@ -325,18 +325,24 @@ function extractVariante(text) {
  * Returns { prix, index, length } or null
  */
 function extractPrice(text) {
-  // Pattern: number followed by dh/DH/dirham, or "prix X", "taman X"
-  const priceRegex = /(?:prix|taman|prix[:\s]*|taman[:\s]*)?(\d{2,4})\s*(?:dh|DH|Dh|dirham|dirhams)?/gi;
-  
   // Remove phone numbers first to avoid matching them
-  const textWithoutPhone = text.replace(/(?:\+?212|00212)?[- ]?(?:0)?[67]\d{8}/g, '');
+  const textWithoutPhone = text.replace(/(?:\+?212|00212)?[\s.-]?(?:0)?[67](?:[\s.-]?\d){8}/g, '');
   
   // Match explicit "prix X" or "X dh"
   const explicitPrice = /(?:prix|taman)[:\s]*(\d{2,4})|(\d{2,4})\s*(?:dh|DH|Dh|dirham)/i.exec(textWithoutPhone);
   if (explicitPrice) {
-    const price = parseInt(explicitPrice[1] || explicitPrice[2]);
+    const price = parseInt(explicitPrice[1] || explicitPrice[2], 10);
     if (price >= 50 && price <= 9999) {
       return { prix: price, index: explicitPrice.index, length: explicitPrice[0].length };
+    }
+  }
+
+  // Fallback: standalone 3-4 digit number on its own line (e.g. "400" without "dh")
+  const standaloneLine = /(?:^|\n)\s*(\d{3,4})\s*(?=\n|$)/.exec(textWithoutPhone);
+  if (standaloneLine) {
+    const price = parseInt(standaloneLine[1], 10);
+    if (price >= 100 && price <= 9999) {
+      return { prix: price, index: standaloneLine.index, length: standaloneLine[0].length };
     }
   }
   
@@ -585,19 +591,47 @@ function parseLeadMessage(text, inventory) {
     result.prix = result.prixCustom;
   }
   
-  // 7. What's left is the nom (clean it up)
-  remaining = remaining
+  // 7. Trailing lines after phone (not product/variante/price/city/address) => commentaire; top leftover => nom
+  const origLines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const phoneLineIdx = phoneMatch ? origLines.findIndex(l => l.includes(phoneMatch.raw.trim())) : -1;
+  const fillerWords = ['salam', 'bonjour', 'bghit', 'commande', 'merci', 'shokran', 'chokran', 'ok', 'wach', 'ha', 'ila'];
+  let nomSource = remaining;
+
+  if (!result.commentaire && phoneLineIdx >= 0 && phoneLineIdx < origLines.length - 1) {
+    const trailingComments = [];
+    for (let i = phoneLineIdx + 1; i < origLines.length; i++) {
+      const ol = origLines[i];
+      const olNorm = normalizeStr(ol);
+      if (!olNorm) continue;
+      if (result.produit && (olNorm === normalizeStr(result.produit) || normalizeStr(result.produit).includes(olNorm))) continue;
+      if (result.variante && olNorm.replace(/\s+/g, '') === normalizeStr(result.variante).replace(/\s+/g, '')) continue;
+      if (/^\d+\s*(dh|dirham|dirhams)?$/i.test(olNorm)) continue;
+      if (result.ville && olNorm === normalizeStr(result.ville)) continue;
+      if (result.adresse && olNorm === normalizeStr(result.adresse)) continue;
+      trailingComments.push(ol);
+      for (const w of ol.split(/\s+/)) {
+        if (!w) continue;
+        const idx = nomSource.toLowerCase().indexOf(w.toLowerCase());
+        if (idx !== -1) {
+          nomSource = (nomSource.slice(0, idx) + ' ' + nomSource.slice(idx + w.length)).trim();
+        }
+      }
+    }
+    if (trailingComments.length > 0) {
+      result.commentaire = trailingComments.join(' ');
+    }
+  }
+
+  nomSource = nomSource
     .replace(/[,\-|\/\\:;]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  
-  // Remove common filler words
-  const fillerWords = ['salam', 'bonjour', 'bghit', 'commande', 'merci', 'shokran', 'chokran', 'ok', 'wach', 'ha', 'ila'];
-  let nomWords = remaining.split(/\s+/).filter(w => {
+
+  let nomWords = nomSource.split(/\s+/).filter(w => {
     const wn = normalizeStr(w);
     return w.length > 1 && !fillerWords.includes(wn) && !/^\d+$/.test(w);
   });
-  
+
   result.nom = nomWords.slice(0, 3).join(' ') || 'Client';
 
   return {
