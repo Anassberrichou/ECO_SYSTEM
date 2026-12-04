@@ -306,7 +306,11 @@ export function App() {
     try {
       const res = await api.updateOrder(id, data);
       if (res.success) {
-        showToast('success', 'Commande mise à jour');
+        if (res.movedToLeads) {
+          showToast('success', '↩️ Commande remise en Réserve dans Leads');
+        } else {
+          showToast('success', 'Commande mise à jour');
+        }
         loadAllData();
       }
     } catch (e) {

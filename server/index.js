@@ -505,6 +505,40 @@ app.put('/api/orders/:id', async (req, res) => {
     if (!oldOrder) return res.status(404).json({ success: false, message: "Commande introuvable" });
 
     const newValues = req.body;
+
+    // ↩️ Si l'utilisateur remet une commande en "Réserve", la renvoyer dans Leads et la retirer de Commandes
+    if (newValues.confirmation === 'Réserve' && oldOrder.confirmation !== 'Réserve') {
+      const linkedLead = db.getLeads().find(
+        l => l.convertedOrderId === id || (oldOrder.codeSuivi && l.orderCode === oldOrder.codeSuivi)
+      );
+      let lead;
+      if (linkedLead) {
+        lead = db.updateLead(linkedLead.id, {
+          confirmation: 'Réserve',
+          convertedOrderId: null,
+          orderCode: null
+        });
+      } else {
+        lead = db.addLead({
+          date: oldOrder.date,
+          nom: oldOrder.destinataire,
+          telephone: oldOrder.telephone,
+          ville: oldOrder.ville,
+          adresse: oldOrder.adresse,
+          produit: oldOrder.marchandise,
+          variante: oldOrder.variante,
+          quantite: oldOrder.quantite || 1,
+          prix: oldOrder.prix || 0,
+          commentaire: oldOrder.commentaire || '',
+          source: 'Retour Commande',
+          confirmation: 'Réserve'
+        });
+      }
+      db.deleteOrder(id);
+      db.logAction('ORDER_TO_LEAD', `Commande ${oldOrder.codeSuivi || id} remise en Réserve dans Leads`);
+      return res.json({ success: true, movedToLeads: true, lead });
+    }
+
     const updatedOrder = db.updateOrder(id, newValues);
 
     // Background sync to Google Sheet
