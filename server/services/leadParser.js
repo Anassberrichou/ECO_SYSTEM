@@ -478,11 +478,31 @@ function removeSegment(text, index, length) {
  * @param {Array} inventory - Array of inventory items { produit, variante, prixVente }
  * @returns {Object|null} - Parsed lead or null if parsing failed
  */
+function extractCommentaire(text) {
+  if (!text) return null;
+  const regex = /(?:^|\n)\s*(?:note|commentaire|comment|com|remarque|obs|ملاحظة)\s*[:\-]\s*(.+)/i;
+  const match = regex.exec(text);
+  if (match && match[1]) {
+    const val = match[1].trim();
+    if (val) {
+      return { commentaire: val, index: match.index, length: match[0].length };
+    }
+  }
+  return null;
+}
+
 function parseLeadMessage(text, inventory) {
   if (!text || text.trim().length < 5) return null;
   
   let remaining = text.trim();
   const result = {};
+
+  // 0. Extract explicit commentaire / note line
+  const comMatch = extractCommentaire(remaining);
+  if (comMatch) {
+    result.commentaire = comMatch.commentaire;
+    remaining = removeSegment(remaining, comMatch.index, comMatch.length);
+  }
 
   // 1. Extract phone number
   const phoneMatch = extractPhone(remaining);
@@ -588,6 +608,7 @@ function parseLeadMessage(text, inventory) {
     produit: result.produit || '',
     variante: result.variante || '',
     prix: result.prix || 0,
+    commentaire: result.commentaire || '',
   };
 }
 

@@ -456,11 +456,16 @@ export function OrdersTab({
                 </div>
 
                 {/* Product */}
-                <div className="text-xs bg-slate-50 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-800 truncate">{order.marchandise}</span>
-                  <span className="text-[11px] text-slate-600 shrink-0">
-                    {order.variante ? `${order.variante} • ` : ''}x{order.quantite || 1}
-                  </span>
+                <div className="text-xs bg-slate-50 rounded-xl px-3 py-2 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800 truncate">{order.marchandise}</span>
+                    <span className="text-[11px] text-slate-600 shrink-0">
+                      {order.variante ? `${order.variante} • ` : ''}x{order.quantite || 1}
+                    </span>
+                  </div>
+                  {order.commentaire && (
+                    <p className="text-[11px] text-amber-700 font-medium">💬 {order.commentaire}</p>
+                  )}
                 </div>
 
                 {/* Statut Maberr + History */}
@@ -652,6 +657,11 @@ export function OrdersTab({
                           )}
                           <span className="font-bold text-slate-700">x{order.quantite || 1}</span>
                         </div>
+                        {order.commentaire && (
+                          <p className="text-[11px] text-amber-700 font-medium mt-0.5 truncate max-w-[180px]" title={order.commentaire}>
+                            💬 {order.commentaire}
+                          </p>
+                        )}
                       </td>
 
                       {/* Price */}

@@ -414,6 +414,9 @@ export function LeadsTab({
                 <div className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 space-y-0.5">
                   <p className="font-semibold">📍 {lead.ville || 'Ville non spécifiée'}</p>
                   {lead.adresse && <p className="text-[11px] text-slate-500">{lead.adresse}</p>}
+                  {lead.commentaire && (
+                    <p className="text-[11px] text-amber-700 font-medium pt-0.5">💬 {lead.commentaire}</p>
+                  )}
                 </div>
 
                 {/* Product & Price */}
@@ -465,6 +468,7 @@ export function LeadsTab({
                 <th className="py-3 px-4">Client</th>
                 <th className="py-3 px-4">Ville</th>
                 <th className="py-3 px-4">Adresse</th>
+                <th className="py-3 px-4">Commentaire</th>
                 <th className="py-3 px-4">Téléphone / Contact</th>
                 <th className="py-3 px-4">Produit & Variantes</th>
                 <th className="py-3 px-4">Prix (DH)</th>
@@ -476,7 +480,7 @@ export function LeadsTab({
             <tbody className="divide-y divide-slate-100 font-medium">
               {filteredLeads.length === 0 ? (
                 <tr>
-                  <td colSpan="10" className="py-12 text-center text-slate-400">
+                  <td colSpan="11" className="py-12 text-center text-slate-400">
                     <Users className="w-8 h-8 text-slate-300 mx-auto mb-2 opacity-60" />
                     Aucun lead ne correspond aux critères sélectionnés.
                   </td>
@@ -528,9 +532,16 @@ export function LeadsTab({
                       </td>
 
                       {/* Adresse */}
-                      <td className="py-3 px-4 text-slate-500 max-w-[200px]">
+                      <td className="py-3 px-4 text-slate-500 max-w-[180px]">
                         <p className="text-[11px] truncate" title={lead.adresse || ''}>
                           {lead.adresse || '—'}
+                        </p>
+                      </td>
+
+                      {/* Commentaire */}
+                      <td className="py-3 px-4 text-amber-700 max-w-[180px]">
+                        <p className="text-[11px] truncate font-medium" title={lead.commentaire || ''}>
+                          {lead.commentaire ? `💬 ${lead.commentaire}` : '—'}
                         </p>
                       </td>
 

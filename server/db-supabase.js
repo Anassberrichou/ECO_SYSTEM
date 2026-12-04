@@ -446,7 +446,7 @@ class SupabaseDatabase {
       })
     );
 
-    if (updates.confirmation === 'Valider' && !current.convertedOrderId) {
+    if (updates.confirmation === 'Valider' && !current.convertedOrderId && !updates.convertedOrderId) {
       const order = this.convertLeadToOrder(id);
       return { ...this.getLeadById(id), converted: true, order };
     }
@@ -597,6 +597,9 @@ class SupabaseDatabase {
   convertLeadToOrder(leadId) {
     const lead = this.getLeadById(leadId);
     if (!lead) return null;
+    if (lead.convertedOrderId) {
+      return this.getOrderById(lead.convertedOrderId);
+    }
 
     const order = this.addOrder({
       date: new Date().toISOString().split('T')[0],

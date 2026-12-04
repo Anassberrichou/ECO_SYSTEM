@@ -62,6 +62,7 @@ whatsappService.local.onLeadParsed = async (text, groupJid, msg) => {
       produit: parsed.produit,
       variante: parsed.variante,
       prix: parsed.prix,
+      commentaire: parsed.commentaire || '',
       source: 'WhatsApp Groupe',
       date: dateStr,
       confirmation: 'Réserve',
