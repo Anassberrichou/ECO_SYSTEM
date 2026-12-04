@@ -83,7 +83,10 @@ whatsappService.local.onLeadParsed = async (text, groupJid, msg) => {
     }
     
     if (whatsappService.local.sock && whatsappService.local.status === 'CONNECTED') {
-      await whatsappService.local.sock.sendMessage(groupJid, { text: confirmMsg });
+      const sent = await whatsappService.local.sock.sendMessage(groupJid, { text: confirmMsg });
+      if (sent?.key?.id && whatsappService.local.botSentIds) {
+        whatsappService.local.botSentIds.add(sent.key.id);
+      }
     }
 
   } catch (err) {

@@ -22,6 +22,7 @@ class LocalWhatsAppService {
     this.isConnecting = false;
     this.leadsGroupJid = null; // JID of the configured leads group
     this.onLeadParsed = null;  // Callback set by index.js: async (lead) => {}
+    this.botSentIds = new Set(); // Track bot's own replies to avoid loops
   }
 
   /**
@@ -141,7 +142,7 @@ class LocalWhatsAppService {
       this.sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (type !== 'notify') return;
         for (const msg of messages) {
-          if (msg.key.fromMe) continue; // ignore own messages
+          if (msg.key?.id && this.botSentIds.has(msg.key.id)) continue;
           await this._handleIncomingMessage(msg);
         }
       });
@@ -166,13 +167,22 @@ class LocalWhatsAppService {
       // Check if this message is from the configured leads group
       if (!this.leadsGroupJid || jid !== this.leadsGroupJid) return;
 
+      const rawMsg =
+        msg.message?.ephemeralMessage?.message ||
+        msg.message?.viewOnceMessage?.message ||
+        msg.message?.viewOnceMessageV2?.message ||
+        msg.message?.editedMessage?.message ||
+        msg.message;
+
       const text =
-        msg.message?.conversation ||
-        msg.message?.extendedTextMessage?.text ||
-        msg.message?.imageMessage?.caption ||
+        rawMsg?.conversation ||
+        rawMsg?.extendedTextMessage?.text ||
+        rawMsg?.imageMessage?.caption ||
+        rawMsg?.videoMessage?.caption ||
         '';
 
       if (!text || text.trim().length < 5) return;
+      if (text.includes('Lead enregistré!') || text.includes('DOUBLON DÉTECTÉ')) return;
 
       console.log(`📩 [Leads Group] Message reçu: "${text.substring(0, 80)}..."`);
 
