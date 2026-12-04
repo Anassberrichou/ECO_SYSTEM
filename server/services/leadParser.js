@@ -232,14 +232,16 @@ function findProduct(text, inventory) {
  * Returns { phone, index, length } or null
  */
 function extractPhone(text) {
-  // Moroccan phone: 06/07 + 8 digits, or +212/00212 variants
-  const phoneRegex = /(?:\+?212|00212)?[- ]?(?:0)?([67]\d{8})/g;
+  // Moroccan phone: 06/07 + 8 digits (allowing spaces, hyphens, or dots between digits), or +212/00212 variants
+  const phoneRegex = /(?:\+?212|00212)?[\s.-]?(?:0)?([67](?:[\s.-]?\d){8})/g;
   const match = phoneRegex.exec(text);
   if (match) {
-    // Reconstruct as 0XXXXXXXXX
-    const digits = match[1]; // 8 digits after 6 or 7
-    const phone = '0' + digits;
-    return { phone, index: match.index, length: match[0].length, raw: match[0] };
+    // Reconstruct as 0XXXXXXXXX (10 digits)
+    const digits = match[1].replace(/\D/g, '');
+    if (digits.length === 9) {
+      const phone = '0' + digits;
+      return { phone, index: match.index, length: match[0].length, raw: match[0] };
+    }
   }
   return null;
 }

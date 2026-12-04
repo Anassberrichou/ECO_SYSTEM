@@ -18,9 +18,11 @@ import {
   Sparkles,
   ArrowRight,
   TrendingUp,
-  XCircle
+  XCircle,
+  Edit3
 } from 'lucide-react';
 import { ConfirmationBadge } from './StatusBadge';
+import { EditLeadModal } from './EditLeadModal';
 import { exportToCSV } from '../utils/exportUtils';
 import { DateFilterBar } from './DateFilterBar';
 import { filterByDate, getLeadCandidateDates, formatDateFR, parseDateOrCreatedAtToTime } from '../utils/dateUtils';
@@ -28,6 +30,8 @@ import { filterByDate, getLeadCandidateDates, formatDateFR, parseDateOrCreatedAt
 export function LeadsTab({
   leads,
   inventory = [],
+  cities = [],
+  team = [],
   onUpdateLead,
   onDeleteLead,
   onConvertLead,
@@ -35,14 +39,10 @@ export function LeadsTab({
   onOpenWhatsAppModal,
   currentUser
 }) {
+  const [editingLead, setEditingLead] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('ALL');
-  const [filterAgent, setFilterAgent] = useState(() => {
-    if (currentUser?.role === 'agent' && currentUser?.nom) {
-      return currentUser.nom;
-    }
-    return 'ALL';
-  });
+  const [filterAgent, setFilterAgent] = useState('ALL');
   const [filterSource, setFilterSource] = useState('ALL');
   const [dateFilter, setDateFilter] = useState('all');
   const [exactDate, setExactDate] = useState('');
@@ -63,15 +63,20 @@ export function LeadsTab({
     return item.stockVendable !== undefined ? item.stockVendable : (item.stockDisponible !== undefined ? item.stockDisponible : item.stockRestant);
   };
 
-  // Filter logic
+  // Filter logic (hide validated/converted leads — they live in Commandes)
   const statusAndSearchFiltered = useMemo(() => {
     return leads.filter((lead) => {
+      if (lead.confirmation === 'Valider' || lead.confirmation === 'Converti' || lead.convertedOrderId) {
+        return false;
+      }
+
       const term = searchTerm.toLowerCase();
       const matchesSearch =
         lead.nom?.toLowerCase().includes(term) ||
         lead.telephone?.includes(term) ||
         lead.produit?.toLowerCase().includes(term) ||
-        lead.ville?.toLowerCase().includes(term);
+        lead.ville?.toLowerCase().includes(term) ||
+        lead.adresse?.toLowerCase().includes(term);
 
       const matchesStatus =
         filterStatus === 'ALL'
@@ -80,8 +85,6 @@ export function LeadsTab({
           ? lead.confirmation?.startsWith('Pas de reponse') || lead.confirmation === 'Att de répondre'
           : filterStatus === 'RESERVE'
           ? lead.confirmation === 'Réserve'
-          : filterStatus === 'CONVERTI'
-          ? lead.confirmation === 'Converti' || lead.confirmation === 'Valider'
           : filterStatus === 'ANNULER'
           ? lead.confirmation === 'Annuler'
           : true;
@@ -281,7 +284,6 @@ export function LeadsTab({
             { id: 'ALL', label: 'Tous les leads' },
             { id: 'RAPPEL', label: '📵 À Rappeler (Pas de réponse)' },
             { id: 'RESERVE', label: '⏳ En Réserve' },
-            { id: 'CONVERTI', label: '✅ Confirmés / Convertis' },
             { id: 'ANNULER', label: '❌ Annulés' }
           ].map((tab) => (
             <button
@@ -356,14 +358,113 @@ export function LeadsTab({
         </div>
       </div>
 
-      {/* Leads Table */}
+      {/* Leads Table (Desktop) & Cards (Mobile) */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Card View */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {filteredLeads.length === 0 ? (
+            <div className="py-12 text-center text-slate-400 text-xs">
+              <Users className="w-8 h-8 text-slate-300 mx-auto mb-2 opacity-60" />
+              Aucun lead ne correspond aux critères sélectionnés.
+            </div>
+          ) : (
+            filteredLeads.map((lead) => (
+              <div key={lead.id} className="p-4 space-y-3">
+                {/* Top row: Name + Date + Actions */}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setEditingLead(lead)}
+                        className="font-extrabold text-slate-900 hover:text-purple-700 text-sm text-left cursor-pointer"
+                      >
+                        {lead.nom || 'Sans nom'}
+                      </button>
+                      {lead.isDuplicate && (
+                        <span className="text-[10px] font-black text-amber-800 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded">
+                          ⚠️ Doublon 48h
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+                      {formatDateFR(lead.date || lead.createdAt)} • {lead.source || 'Manuel'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={() => setEditingLead(lead)}
+                      title="Modifier"
+                      className="p-2 rounded-xl bg-purple-50 text-purple-600 hover:bg-purple-100 cursor-pointer"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => onDeleteLead(lead.id)}
+                      title="Supprimer"
+                      className="p-2 rounded-xl bg-rose-50 text-rose-500 hover:bg-rose-100 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Location: Ville + Adresse */}
+                <div className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 space-y-0.5">
+                  <p className="font-semibold">📍 {lead.ville || 'Ville non spécifiée'}</p>
+                  {lead.adresse && <p className="text-[11px] text-slate-500">{lead.adresse}</p>}
+                </div>
+
+                {/* Product & Price */}
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-900 truncate">{lead.produit || 'Produit non défini'}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {lead.variante ? `${lead.variante} • ` : ''}Qté: {lead.quantite || 1}
+                    </p>
+                  </div>
+                  <p className="font-black text-slate-900 text-base shrink-0">
+                    {lead.prix} <span className="text-xs font-normal text-slate-500">DH</span>
+                  </p>
+                </div>
+
+                {/* Phone + Quick Actions + Confirmation */}
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-bold text-slate-800 text-xs">{lead.telephone}</span>
+                    <a
+                      href={`tel:${lead.telephone}`}
+                      className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                    </a>
+                    <button
+                      onClick={() => openDirectWhatsApp(lead)}
+                      className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center cursor-pointer"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <ConfirmationBadge
+                    status={lead.confirmation}
+                    onChange={(newStatus) => onUpdateLead(lead.id, { confirmation: newStatus })}
+                  />
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/90 text-slate-500 font-bold border-b border-slate-200 uppercase tracking-wider text-[11px]">
               <tr>
                 <th className="py-3 px-4">Date</th>
-                <th className="py-3 px-4">Client & Ville</th>
+                <th className="py-3 px-4">Client</th>
+                <th className="py-3 px-4">Ville</th>
+                <th className="py-3 px-4">Adresse</th>
                 <th className="py-3 px-4">Téléphone / Contact</th>
                 <th className="py-3 px-4">Produit & Variantes</th>
                 <th className="py-3 px-4">Prix (DH)</th>
@@ -375,7 +476,7 @@ export function LeadsTab({
             <tbody className="divide-y divide-slate-100 font-medium">
               {filteredLeads.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="py-12 text-center text-slate-400">
+                  <td colSpan="10" className="py-12 text-center text-slate-400">
                     <Users className="w-8 h-8 text-slate-300 mx-auto mb-2 opacity-60" />
                     Aucun lead ne correspond aux critères sélectionnés.
                   </td>
@@ -397,10 +498,17 @@ export function LeadsTab({
                         {formatDateFR(lead.date || lead.createdAt)}
                       </td>
 
-                      {/* Client & City */}
+                      {/* Client */}
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <p className="font-extrabold text-slate-900 text-xs">{lead.nom || 'Sans nom'}</p>
+                          <button
+                            type="button"
+                            onClick={() => setEditingLead(lead)}
+                            className="font-extrabold text-slate-900 hover:text-purple-700 text-xs text-left cursor-pointer transition-colors"
+                            title="Modifier la fiche du lead"
+                          >
+                            {lead.nom || 'Sans nom'}
+                          </button>
                           {lead.isDuplicate && (
                             <span
                               className="inline-flex items-center gap-0.5 text-[9px] font-black text-amber-800 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded shadow-2xs cursor-help"
@@ -410,41 +518,54 @@ export function LeadsTab({
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                          📍 {lead.ville || 'Ville non spécifiée'}
+                      </td>
+
+                      {/* Ville */}
+                      <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1 text-xs font-medium">
+                          📍 {lead.ville || '—'}
+                        </span>
+                      </td>
+
+                      {/* Adresse */}
+                      <td className="py-3 px-4 text-slate-500 max-w-[200px]">
+                        <p className="text-[11px] truncate" title={lead.adresse || ''}>
+                          {lead.adresse || '—'}
                         </p>
                       </td>
 
                       {/* Phone & Direct Contact */}
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-col items-start gap-1">
                           <span className="font-mono font-bold text-slate-800 text-xs">
                             {lead.telephone}
                           </span>
-                          {/* Direct Phone Call */}
-                          <a
-                            href={`tel:${lead.telephone}`}
-                            title="Appeler directement"
-                            className="w-6 h-6 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 flex items-center justify-center transition-colors"
-                          >
-                            <Phone className="w-3 h-3" />
-                          </a>
-                          {/* Direct WhatsApp Message */}
-                          <button
-                            onClick={() => openDirectWhatsApp(lead)}
-                            title="Envoyer message WhatsApp en Darija"
-                            className="w-6 h-6 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 flex items-center justify-center transition-colors cursor-pointer"
-                          >
-                            <MessageCircle className="w-3 h-3" />
-                          </button>
-                          {/* Green API Auto Bot Modal */}
-                          <button
-                            onClick={() => onOpenWhatsAppModal(lead)}
-                            title="Envoyer un rappel automatique Green API"
-                            className="w-6 h-6 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-600 flex items-center justify-center transition-colors cursor-pointer"
-                          >
-                            <Bot className="w-3 h-3" />
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            {/* Direct Phone Call */}
+                            <a
+                              href={`tel:${lead.telephone}`}
+                              title="Appeler directement"
+                              className="w-6 h-6 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 flex items-center justify-center transition-colors"
+                            >
+                              <Phone className="w-3 h-3" />
+                            </a>
+                            {/* Direct WhatsApp Message */}
+                            <button
+                              onClick={() => openDirectWhatsApp(lead)}
+                              title="Envoyer message WhatsApp en Darija"
+                              className="w-6 h-6 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                              <MessageCircle className="w-3 h-3" />
+                            </button>
+                            {/* Green API Auto Bot Modal */}
+                            <button
+                              onClick={() => onOpenWhatsAppModal(lead)}
+                              title="Envoyer un rappel automatique Green API"
+                              className="w-6 h-6 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-600 flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                              <Bot className="w-3 h-3" />
+                            </button>
+                          </div>
                         </div>
                       </td>
 
@@ -509,17 +630,14 @@ export function LeadsTab({
                       {/* Actions */}
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1.5">
-                          {/* Quick Convert Button */}
-                          {!isConverted && (
-                            <button
-                              onClick={() => onConvertLead(lead.id)}
-                              title="Valider et convertir en Commande Maberr"
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Convertir</span>
-                            </button>
-                          )}
+                          {/* Edit Lead Form Button */}
+                          <button
+                            onClick={() => setEditingLead(lead)}
+                            title="Ouvrir / Modifier la fiche lead"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-purple-600 hover:bg-purple-50 transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
 
                           {/* Delete Button */}
                           <button
@@ -539,6 +657,16 @@ export function LeadsTab({
           </table>
         </div>
       </div>
+
+      {/* Edit Lead Form Modal */}
+      <EditLeadModal
+        lead={editingLead}
+        onClose={() => setEditingLead(null)}
+        onSave={onUpdateLead}
+        inventory={inventory}
+        cities={cities}
+        team={team}
+      />
     </div>
   );
 }

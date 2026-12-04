@@ -553,6 +553,8 @@ export function App() {
           <LeadsTab
             leads={leads}
             inventory={inventory}
+            cities={cities}
+            team={team}
             onUpdateLead={handleUpdateLead}
             onDeleteLead={handleDeleteLead}
             onConvertLead={handleConvertLead}

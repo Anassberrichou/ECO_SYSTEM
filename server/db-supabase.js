@@ -1,3 +1,4 @@
+
 /**
  * server/db-supabase.js
  * Supabase (PostgreSQL via Prisma) backed Database manager.
@@ -247,7 +248,7 @@ class SupabaseDatabase {
     console.log(`✅ [Supabase] Chargé: ${this.data.leads.length} leads, ${this.data.orders.length} orders, ${this.data.products.length} produits, ${this.data.inventory.length} stock`);
   }
 
-  save() {}
+  save() { }
 
   // ─── SETTINGS ──────────────────────────────────────────────────────────────
   getSettings() {
@@ -1089,7 +1090,7 @@ class SupabaseDatabase {
     return prod;
   }
 
-  syncProductVariantsToInventory() {}
+  syncProductVariantsToInventory() { }
 
   updateProduct(id, updates) {
     const idx = this.data.products.findIndex(p => p.id === id);
@@ -1233,12 +1234,12 @@ class SupabaseDatabase {
   }
 
   // ─── SYNC QUEUE NO-OPS (Standalone / Supabase mode) ────────────────────────
-  enqueueSync() {}
+  enqueueSync() { }
   getPendingSyncQueue() { return []; }
   getPendingSyncs() { return []; }
-  markSyncSuccess() {}
-  markSyncFailed() {}
-  backupDatabase() {}
+  markSyncSuccess() { }
+  markSyncFailed() { }
+  backupDatabase() { }
 }
 
 module.exports = new SupabaseDatabase();
