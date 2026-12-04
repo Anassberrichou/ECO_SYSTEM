@@ -19,6 +19,7 @@ export function NewLeadModal({ isOpen, onClose, onSave, inventory, cities, team 
   const [isCustomVariant, setIsCustomVariant] = useState(false);
 
   // Unique products from inventory
+
   const uniqueProducts = [...new Set((inventory || []).map((i) => i.produit).filter(Boolean))];
 
   // Variants for chosen product
@@ -135,9 +136,8 @@ export function NewLeadModal({ isOpen, onClose, onSave, inventory, cities, team 
               <div className="flex items-center justify-between mb-1">
                 <label className="font-bold text-slate-700">Téléphone *</label>
                 {trustScore && (
-                  <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded ${
-                    trustScore.isBlacklisted ? 'bg-rose-100 text-rose-800' : trustScore.score >= 80 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                  }`}>
+                  <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded ${trustScore.isBlacklisted ? 'bg-rose-100 text-rose-800' : trustScore.score >= 80 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                    }`}>
                     Score: {trustScore.score}%
                   </span>
                 )}

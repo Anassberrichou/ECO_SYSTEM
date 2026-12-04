@@ -1093,6 +1093,71 @@ app.post('/api/webhooks/shopify', async (req, res) => {
   }
 });
 
+// ─── MABERR DELIVERY REAL-TIME WEBHOOK ──────────────────────
+app.post('/api/webhooks/maberr', async (req, res) => {
+  try {
+    const body = req.body || {};
+    console.log('📦 [Maberr Webhook] Reçu:', JSON.stringify(body).substring(0, 400));
+
+    const parcel = body.parcel || body.data?.parcel || body.data || body;
+    const codeSuivi = String(
+      body.parcel_code || body.code || parcel.parcel_code || parcel.code || ''
+    ).trim();
+
+    const rawStatus = String(
+      body.new_status || body.status || body.delivery_status ||
+      parcel.status_second || parcel.delivery_status || parcel.status || body.data?.status || ''
+    ).trim();
+
+    if (!codeSuivi || !rawStatus) {
+      return res.status(200).json({ success: true, ignored: true, message: 'Code ou statut manquant (ping/test accepté)' });
+    }
+
+    const orders = db.getOrders();
+    const order = orders.find(o => String(o.codeSuivi || '').trim().toLowerCase() === codeSuivi.toLowerCase());
+
+    if (!order) {
+      console.log(`⚠️ [Maberr Webhook] Commande introuvable pour code: ${codeSuivi}`);
+      return res.status(200).json({ success: true, found: false, codeSuivi });
+    }
+
+    const normalized = normalizeMaberrStatus(rawStatus);
+    const label = MABERR_STATUS_LABELS[normalized] || rawStatus;
+    const changed = order.statut !== normalized;
+
+    const history = Array.isArray(order.trackingHistory) ? [...order.trackingHistory] : [];
+    if (changed) {
+      history.push({
+        status: normalized,
+        label,
+        date: new Date().toISOString(),
+        source: 'webhook'
+      });
+    }
+
+    const updated = db.updateOrder(order.id, {
+      statut: normalized,
+      statutLabel: label,
+      lastSync: new Date().toISOString(),
+      trackingHistory: history
+    });
+
+    if (changed) {
+      db.logAction('MABERR_WEBHOOK', `Webhook Maberr: ${codeSuivi} → ${label}`);
+      try {
+        await sendStatusWhatsApp(updated, normalized);
+      } catch (e) {
+        console.error('Auto-WA webhook error:', e.message);
+      }
+    }
+
+    return res.json({ success: true, updated: changed, codeSuivi, statut: normalized, statutLabel: label });
+  } catch (err) {
+    console.error('❌ [Maberr Webhook] Error:', err.message);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 app.get('/api/webhooks/logs', (req, res) => {
   res.json({ success: true, data: webhookService.getWebhookLogs() });
 });

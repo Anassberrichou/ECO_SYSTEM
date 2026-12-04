@@ -581,7 +581,6 @@ export function OrdersTab({
                           <StatusBadge
                             status={order.statut}
                             label={order.statutLabel}
-                            onChange={(newStatut) => onUpdateOrder && onUpdateOrder(order.id, { statut: newStatut, statutLabel: newStatut })}
                           />
                           <button
                             onClick={() => setSelectedOrderHistory(order)}
