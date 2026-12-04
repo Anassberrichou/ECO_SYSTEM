@@ -7,6 +7,7 @@ import {
   Phone,
   MessageCircle,
   Truck,
+  Package,
   Trash2,
   ExternalLink,
   History,
