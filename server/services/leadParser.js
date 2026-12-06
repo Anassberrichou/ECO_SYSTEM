@@ -120,6 +120,22 @@ function findCity(text) {
     }
   }
 
+  // 1b. Common Moroccan Latin spelling aliases
+  const CITY_ALIASES = {
+    'quneitra': 'Kenitra',
+    'qnitra': 'Kenitra',
+    'qalaat sraghna': 'El Kelaa Des Sraghna',
+    'kelaat sraghna': 'El Kelaa Des Sraghna',
+    'casa': 'Casablanca',
+    'wazzan': 'Ouazzane'
+  };
+  for (const [alias, target] of Object.entries(CITY_ALIASES)) {
+    const aIdx = normalText.indexOf(alias);
+    if (aIdx !== -1) {
+      return { city: target, index: aIdx, length: alias.length };
+    }
+  }
+
   // 2. Try exact normalized match (longest match first to avoid "Sale" matching "Safi")
   const sorted = [...NORMALIZED_CITIES].sort((a, b) => b.normalized.length - a.normalized.length);
   
@@ -263,8 +279,8 @@ function extractVariante(text) {
     'safra', 'asfar', 'zar9a', 'zre9', 'gri', 'ramadi'
   ].join('|');
 
-  // 1. Color followed by size: "Noir 42", "rouge/43", "safra-41"
-  const colorThenSizeRegex = new RegExp(`\\b(${COLOR_WORDS})\\s*[\\/\\-\\s]\\s*(3[6-9]|4[0-8])\\b`, 'i');
+  // 1. Color followed by size: "Noir 42", "rouge/43", "Rouge/41.5", "safra-41"
+  const colorThenSizeRegex = new RegExp(`\\b(${COLOR_WORDS})\\s*[\\/\\-\\s]\\s*((?:3[6-9]|4[0-8])(?:\\.5)?)\\b`, 'i');
   const match1 = colorThenSizeRegex.exec(text);
   if (match1) {
     const rawColor = match1[1].toLowerCase();
@@ -284,7 +300,7 @@ function extractVariante(text) {
   }
 
   // 2. Size followed by color: "42 Noir", "43/rouge"
-  const sizeThenColorRegex = new RegExp(`\\b(3[6-9]|4[0-8])\\s*[\\/\\-\\s]\\s*(${COLOR_WORDS})\\b`, 'i');
+  const sizeThenColorRegex = new RegExp(`\\b((?:3[6-9]|4[0-8])(?:\\.5)?)\\s*[\\/\\-\\s]\\s*(${COLOR_WORDS})\\b`, 'i');
   const match2 = sizeThenColorRegex.exec(text);
   if (match2) {
     const size = match2[1];
@@ -302,8 +318,8 @@ function extractVariante(text) {
     return { variante: `${color}/${size}`, index: match2.index, length: match2[0].length };
   }
 
-  // 3. Any word with slash/hyphen and size: "Navy/42", "Grey-41"
-  const generalVarianteRegex = /([A-Za-zÀ-ÿ]+)\s*[\/\-]\s*(3[6-9]|4[0-8])/;
+  // 3. Any word with slash/hyphen and size: "Navy/42", "Grey-41.5"
+  const generalVarianteRegex = /([A-Za-zÀ-ÿ]+)\s*[\/\-]\s*((?:3[6-9]|4[0-8])(?:\.5)?)/;
   const match3 = generalVarianteRegex.exec(text);
   if (match3) {
     const color = match3[1].charAt(0).toUpperCase() + match3[1].slice(1).toLowerCase();
@@ -563,8 +579,24 @@ function parseLeadMessage(text, inventory) {
     }
   }
 
-  // 5. Find product from inventory
-  const produitMatch = findProduct(remaining, inventory);
+  // 5. Find product from inventory (or fallback to line after phone in structured format)
+  let produitMatch = findProduct(remaining, inventory);
+  if (!produitMatch) {
+    const rawLines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const pIdx = phoneMatch ? rawLines.findIndex(l => l.includes(phoneMatch.raw.trim())) : -1;
+    if (pIdx !== -1 && pIdx + 1 < rawLines.length) {
+      const candidate = rawLines[pIdx + 1];
+      const candNorm = normalizeStr(candidate);
+      if (
+        candidate.length >= 2 &&
+        candidate.length <= 40 &&
+        !/^\d+\s*(dh|dirham)?$/i.test(candNorm) &&
+        !(result.variante && candNorm.replace(/\s+/g, '') === normalizeStr(result.variante).replace(/\s+/g, ''))
+      ) {
+        produitMatch = candidate;
+      }
+    }
+  }
   if (produitMatch) {
     result.produit = produitMatch;
     // Clean product name from address if it slipped in at the end
