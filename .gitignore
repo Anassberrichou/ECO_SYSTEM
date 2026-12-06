@@ -8,6 +8,7 @@ data/database.sqlite-shm
 data/database.sqlite-wal
 data/backups/
 data/baileys_auth/
+data/wa_processed_ids.json
 data/db.json
 data/db.backup.json
 data/db_backup*.json

@@ -17,14 +17,39 @@ class LocalWhatsAppService {
     this.qrCode = null; // Data URL string (image/png)
     this.phoneNumber = null;
     this.authFolder = path.join(__dirname, '..', '..', 'data', 'baileys_auth');
+    this.processedIdsFile = path.join(__dirname, '..', '..', 'data', 'wa_processed_ids.json');
     this.reconnectAttempts = 0;
-    this.maxReconnectAttempts = 5;
+    this.maxReconnectAttempts = 20;
     this.isConnecting = false;
     this.leadsGroupJid = null; // JID of the configured leads group
     this._leadsGroupName = 'Leads Sneakers';
     this.onLeadParsed = null;  // Callback set by index.js: async (lead) => {}
     this.botSentIds = new Set(); // Track bot's own replies to avoid loops
-    this.processedMsgIds = new Set(); // Deduplicate messages across notify/append
+    this.processedMsgIds = this._loadProcessedIds(); // Persistent deduplication across restarts
+  }
+
+  _loadProcessedIds() {
+    try {
+      if (fs.existsSync(this.processedIdsFile)) {
+        const arr = JSON.parse(fs.readFileSync(this.processedIdsFile, 'utf8'));
+        if (Array.isArray(arr)) return new Set(arr.slice(-1000));
+      }
+    } catch {}
+    return new Set();
+  }
+
+  _markProcessed(msgId) {
+    if (!msgId) return;
+    this.processedMsgIds.add(msgId);
+    if (this.processedMsgIds.size > 1000) {
+      const first = this.processedMsgIds.values().next().value;
+      this.processedMsgIds.delete(first);
+    }
+    try {
+      const dir = path.dirname(this.processedIdsFile);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(this.processedIdsFile, JSON.stringify([...this.processedMsgIds]), 'utf8');
+    } catch {}
   }
 
   /**
@@ -91,9 +116,10 @@ class LocalWhatsAppService {
       this.sock = makeWASocket({
         version,
         auth: state,
-        logger: pino({ level: 'silent' }),
+        logger: pino({ level: 'warn' }),
         printQRInTerminal: false,
         browser: ['MaberrCOD Pro', 'Chrome', '1.0.0'],
+        markOnlineOnConnect: false,
         connectTimeoutMs: 60000,
         defaultQueryTimeoutMs: 60000
       });
@@ -142,7 +168,6 @@ class LocalWhatsAppService {
 
       // ── Incoming messages listener ──────────────────────────────────────
       this.sock.ev.on('messages.upsert', async ({ messages, type }) => {
-        console.log(`📨 [WA Raw Upsert] type=${type} count=${messages?.length}`);
         if (type !== 'notify' && type !== 'append') return;
         const nowSec = Math.floor(Date.now() / 1000);
         for (const msg of messages) {
@@ -150,19 +175,16 @@ class LocalWhatsAppService {
           if (!msgId) continue;
           if (this.botSentIds.has(msgId) || this.processedMsgIds.has(msgId)) continue;
 
-          // For 'append' (e.g. synced from linked phone), only process recent messages (< 2 min)
-          if (type === 'append') {
-            const ts = Number(msg.messageTimestamp) || 0;
-            if (ts > 0 && nowSec - ts > 120) continue;
-          }
-
-          this.processedMsgIds.add(msgId);
-          if (this.processedMsgIds.size > 1000) {
-            const first = this.processedMsgIds.values().next().value;
-            this.processedMsgIds.delete(first);
-          }
-
           const jid = msg.key?.remoteJid || '';
+          const ts = Number(msg.messageTimestamp) || 0;
+
+          // For 'append' (history/self-sync on connect), catch up messages from last 2 hours (7200s)
+          if (type === 'append') {
+            if (ts > 0 && nowSec - ts > 7200) continue;
+          }
+
+          this._markProcessed(msgId);
+
           if (jid.endsWith('@g.us')) {
             console.log(`🔍 [WA Upsert] type=${type} jid=${jid} target=${this.leadsGroupJid} fromMe=${msg.key?.fromMe}`);
           }

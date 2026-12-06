@@ -36,6 +36,9 @@ const { parseLeadMessage } = require('./services/leadParser');
 // Set the callback on localWhatsAppService — called on every group message
 whatsappService.local.onLeadParsed = async (text, groupJid, msg) => {
   try {
+    if (typeof db.init === 'function' && db.initialized === false) {
+      await db.init();
+    }
     const settings = db.getSettings();
     const inventory = db.data.inventory || [];
     const products = typeof db.getProducts === 'function' ? db.getProducts() : (db.data.products || []);
