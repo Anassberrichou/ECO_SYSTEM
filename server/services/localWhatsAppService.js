@@ -6,7 +6,7 @@ const {
   default: makeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
-  fetchLatestBaileysVersion
+  fetchLatestWaWebVersion
 } = require('@whiskeysockets/baileys');
 const { parseLeadMessage } = require('./leadParser');
 
@@ -21,8 +21,10 @@ class LocalWhatsAppService {
     this.maxReconnectAttempts = 5;
     this.isConnecting = false;
     this.leadsGroupJid = null; // JID of the configured leads group
+    this._leadsGroupName = 'Leads Sneakers';
     this.onLeadParsed = null;  // Callback set by index.js: async (lead) => {}
     this.botSentIds = new Set(); // Track bot's own replies to avoid loops
+    this.processedMsgIds = new Set(); // Deduplicate messages across notify/append
   }
 
   /**
@@ -84,7 +86,7 @@ class LocalWhatsAppService {
       }
 
       const { state, saveCreds } = await useMultiFileAuthState(this.authFolder);
-      const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: [2, 3000, 1015901307] }));
+      const { version } = await fetchLatestWaWebVersion({}).catch(() => ({ version: [2, 3000, 1057620564] }));
 
       this.sock = makeWASocket({
         version,
@@ -140,9 +142,30 @@ class LocalWhatsAppService {
 
       // ── Incoming messages listener ──────────────────────────────────────
       this.sock.ev.on('messages.upsert', async ({ messages, type }) => {
-        if (type !== 'notify') return;
+        console.log(`📨 [WA Raw Upsert] type=${type} count=${messages?.length}`);
+        if (type !== 'notify' && type !== 'append') return;
+        const nowSec = Math.floor(Date.now() / 1000);
         for (const msg of messages) {
-          if (msg.key?.id && this.botSentIds.has(msg.key.id)) continue;
+          const msgId = msg.key?.id;
+          if (!msgId) continue;
+          if (this.botSentIds.has(msgId) || this.processedMsgIds.has(msgId)) continue;
+
+          // For 'append' (e.g. synced from linked phone), only process recent messages (< 2 min)
+          if (type === 'append') {
+            const ts = Number(msg.messageTimestamp) || 0;
+            if (ts > 0 && nowSec - ts > 120) continue;
+          }
+
+          this.processedMsgIds.add(msgId);
+          if (this.processedMsgIds.size > 1000) {
+            const first = this.processedMsgIds.values().next().value;
+            this.processedMsgIds.delete(first);
+          }
+
+          const jid = msg.key?.remoteJid || '';
+          if (jid.endsWith('@g.us')) {
+            console.log(`🔍 [WA Upsert] type=${type} jid=${jid} target=${this.leadsGroupJid} fromMe=${msg.key?.fromMe}`);
+          }
           await this._handleIncomingMessage(msg);
         }
       });
@@ -165,6 +188,9 @@ class LocalWhatsAppService {
       if (!isGroup) return; // only handle group messages
 
       // Check if this message is from the configured leads group
+      if (!this.leadsGroupJid) {
+        await this.refreshLeadsGroupJid();
+      }
       if (!this.leadsGroupJid || jid !== this.leadsGroupJid) return;
 
       const rawMsg =

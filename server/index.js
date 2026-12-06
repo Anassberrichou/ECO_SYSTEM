@@ -1299,6 +1299,19 @@ setInterval(async () => {
   app.listen(PORT, () => {
     console.log(`🚀 Maberr COD Pro server running on http://localhost:${PORT}`);
 
+    // Ensure WhatsApp Leads Group JID is resolved once DB settings are loaded
+    const initSettings = db.getSettings();
+    if (initSettings.leadsGroupName) {
+      const tryResolveGroup = () => {
+        if (whatsappService.local.status === 'CONNECTED') {
+          whatsappService.local.refreshLeadsGroupJid(initSettings.leadsGroupName).catch(() => {});
+        } else {
+          setTimeout(tryResolveGroup, 3000);
+        }
+      };
+      tryResolveGroup();
+    }
+
     // 🔄 Démarrage de la file d'attente de synchronisation Google Sheet
     sheetQueueWorker.start();
 

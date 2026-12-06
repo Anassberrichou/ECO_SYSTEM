@@ -48,56 +48,64 @@ class SupabaseDatabase {
   }
 
   _persist(label, promiseFn) {
-    Promise.resolve()
-      .then(() => promiseFn())
-      .catch(err => console.error(`❌ [Supabase:${label}]`, err.message));
+    const run = async (attempt = 1) => {
+      try {
+        await promiseFn();
+      } catch (err) {
+        if (attempt < 3 && (err.code === 'P1017' || err.code === 'P1001' || String(err.message).includes('closed the connection'))) {
+          await new Promise(r => setTimeout(r, 1000 * attempt));
+          return run(attempt + 1);
+        }
+        console.error(`❌ [Supabase:${label}]`, err.message);
+      }
+    };
+    run();
+  }
+
+  async _queryWithRetry(label, fn) {
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      try {
+        return await fn();
+      } catch (err) {
+        console.warn(`⚠️ [Supabase:${label}] Tentative ${attempt}/4 échouée: ${err.message}`);
+        if (attempt === 4) throw err;
+        await new Promise(r => setTimeout(r, 1500));
+      }
+    }
   }
 
   async init() {
     if (this.initialized) return;
     console.log('🔌 [Supabase] Connexion à PostgreSQL...');
 
-    let lastErr;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        await this.prisma.store.upsert({
-          where: { id: STORE_ID },
-          update: {},
-          create: { id: STORE_ID, slug: 'default-store', name: 'ECO_SYSTEM Store', status: 'ACTIVE', plan: 'PRO' }
-        });
-        lastErr = null;
-        break;
-      } catch (err) {
-        lastErr = err;
-        console.warn(`⚠️ [Supabase] Tentative ${attempt}/3 échouée: ${err.message}`);
-        if (attempt < 3) await new Promise(r => setTimeout(r, 2000));
-      }
-    }
-    if (lastErr) throw lastErr;
+    await this._queryWithRetry('store', () =>
+      this.prisma.store.upsert({
+        where: { id: STORE_ID },
+        update: {},
+        create: { id: STORE_ID, slug: 'default-store', name: 'ECO_SYSTEM Store', status: 'ACTIVE', plan: 'PRO' }
+      })
+    );
 
-    const [
-      settingsRow,
-      leadsRows,
-      ordersRows,
-      inventoryRows,
-      expensesRows,
-      usersRows,
-      blacklistRows,
-      mediaRows,
-      productsRows,
-      logsRows
-    ] = await Promise.all([
-      this.prisma.storeSettings.findUnique({ where: { storeId: STORE_ID } }),
-      this.prisma.lead.findMany({ where: { storeId: STORE_ID }, orderBy: { createdAt: 'desc' } }),
-      this.prisma.order.findMany({ where: { storeId: STORE_ID }, orderBy: { createdAt: 'desc' } }),
-      this.prisma.inventoryItem.findMany({ where: { storeId: STORE_ID } }),
-      this.prisma.expense.findMany({ where: { storeId: STORE_ID }, orderBy: { date: 'desc' } }),
-      this.prisma.user.findMany({ where: { storeId: STORE_ID } }),
-      this.prisma.blacklist.findMany({ where: { storeId: STORE_ID } }),
-      this.prisma.media.findMany({ where: { storeId: STORE_ID }, orderBy: { uploadedAt: 'desc' } }),
-      this.prisma.product.findMany({ where: { storeId: STORE_ID }, orderBy: { createdAt: 'desc' } }),
-      this.prisma.activityLog.findMany({ where: { storeId: STORE_ID }, orderBy: { timestamp: 'desc' }, take: 200 })
-    ]);
+    const settingsRow = await this._queryWithRetry('settings', () => this.prisma.storeSettings.findUnique({ where: { storeId: STORE_ID } }));
+    const leadsRows = await this._queryWithRetry('leads', () => this.prisma.lead.findMany({ where: { storeId: STORE_ID }, orderBy: { createdAt: 'desc' } }));
+    const ordersRows = await this._queryWithRetry('orders', () => this.prisma.order.findMany({ where: { storeId: STORE_ID }, orderBy: { createdAt: 'desc' } }));
+    const inventoryRows = await this._queryWithRetry('inventory', () => this.prisma.inventoryItem.findMany({ where: { storeId: STORE_ID } }));
+    const expensesRows = await this._queryWithRetry('expenses', () => this.prisma.expense.findMany({ where: { storeId: STORE_ID }, orderBy: { date: 'desc' } }));
+    const usersRows = await this._queryWithRetry('users', () => this.prisma.user.findMany({ where: { storeId: STORE_ID } }));
+    const blacklistRows = await this._queryWithRetry('blacklist', () => this.prisma.blacklist.findMany({ where: { storeId: STORE_ID } }));
+    let mediaRows = [];
+    try {
+      mediaRows = await this._queryWithRetry('media', () => this.prisma.media.findMany({ where: { storeId: STORE_ID }, orderBy: { uploadedAt: 'desc' } }));
+    } catch (e) {
+      console.warn('⚠️ [Supabase:media] Ignoré au démarrage:', e.message);
+    }
+    const productsRows = await this._queryWithRetry('products', () => this.prisma.product.findMany({ where: { storeId: STORE_ID }, orderBy: { createdAt: 'desc' } }));
+    let logsRows = [];
+    try {
+      logsRows = await this._queryWithRetry('logs', () => this.prisma.activityLog.findMany({ where: { storeId: STORE_ID }, orderBy: { timestamp: 'desc' }, take: 200 }));
+    } catch (e) {
+      console.warn('⚠️ [Supabase:logs] Ignoré au démarrage:', e.message);
+    }
 
     if (settingsRow) {
       const extra = (settingsRow.extraConfig && typeof settingsRow.extraConfig === 'object') ? settingsRow.extraConfig : {};
