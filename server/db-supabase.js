@@ -93,19 +93,37 @@ class SupabaseDatabase {
     const expensesRows = await this._queryWithRetry('expenses', () => this.prisma.expense.findMany({ where: { storeId: STORE_ID }, orderBy: { date: 'desc' } }));
     const usersRows = await this._queryWithRetry('users', () => this.prisma.user.findMany({ where: { storeId: STORE_ID } }));
     const blacklistRows = await this._queryWithRetry('blacklist', () => this.prisma.blacklist.findMany({ where: { storeId: STORE_ID } }));
-    let mediaRows = [];
-    try {
-      mediaRows = await this._queryWithRetry('media', () => this.prisma.media.findMany({ where: { storeId: STORE_ID }, orderBy: { uploadedAt: 'desc' } }));
-    } catch (e) {
-      console.warn('⚠️ [Supabase:media] Ignoré au démarrage:', e.message);
-    }
     const productsRows = await this._queryWithRetry('products', () => this.prisma.product.findMany({ where: { storeId: STORE_ID }, orderBy: { createdAt: 'desc' } }));
-    let logsRows = [];
-    try {
-      logsRows = await this._queryWithRetry('logs', () => this.prisma.activityLog.findMany({ where: { storeId: STORE_ID }, orderBy: { timestamp: 'desc' }, take: 200 }));
-    } catch (e) {
-      console.warn('⚠️ [Supabase:logs] Ignoré au démarrage:', e.message);
-    }
+    const mediaRows = [];
+    const logsRows = [];
+
+    // Load heavy media/logs in background so server starts immediately
+    setTimeout(async () => {
+      try {
+        const mRows = await this._queryWithRetry('media-bg', () => this.prisma.media.findMany({ where: { storeId: STORE_ID }, orderBy: { uploadedAt: 'desc' }, take: 100 }));
+        this.data.media = mRows.map(m => ({
+          id: m.id, filename: m.filename, title: m.title || '', produit: m.produit || '',
+          collection: m.collection || '', storage: m.storage || 'local', altText: m.altText || '',
+          url: m.url, sizeKB: m.sizeKB || 0, dimensions: m.dimensions || '',
+          tags: Array.isArray(m.tags) ? m.tags : [], subtitle: m.subtitle || '',
+          status: m.status || 'Actif',
+          uploadedAt: m.uploadedAt ? m.uploadedAt.toISOString() : new Date().toISOString()
+        }));
+      } catch (e) {
+        console.warn('⚠️ [Supabase:media-bg]', e.message);
+      }
+      try {
+        const lRows = await this._queryWithRetry('logs-bg', () => this.prisma.activityLog.findMany({ where: { storeId: STORE_ID }, orderBy: { timestamp: 'desc' }, take: 200 }));
+        this.data.logs = lRows.map(l => ({
+          id: l.id,
+          timestamp: l.timestamp ? l.timestamp.toISOString() : new Date().toISOString(),
+          action: l.action,
+          description: l.details || ''
+        }));
+      } catch (e) {
+        console.warn('⚠️ [Supabase:logs-bg]', e.message);
+      }
+    }, 1000);
 
     if (settingsRow) {
       const extra = (settingsRow.extraConfig && typeof settingsRow.extraConfig === 'object') ? settingsRow.extraConfig : {};
