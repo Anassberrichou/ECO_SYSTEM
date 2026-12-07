@@ -121,7 +121,6 @@ class LocalWhatsAppService {
         browser: ['MaberrCOD Pro', 'Chrome', '1.0.0'],
         markOnlineOnConnect: false,
         syncFullHistory: false,
-        shouldSyncHistoryMessage: () => false,
         connectTimeoutMs: 60000,
         defaultQueryTimeoutMs: 60000
       });
