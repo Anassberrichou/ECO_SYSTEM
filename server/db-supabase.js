@@ -666,25 +666,40 @@ class SupabaseDatabase {
     return this.data.inventory.map(item => {
       const prodLower = (item.produit || '').toLowerCase().trim();
       const varLower = (item.variante || '').toLowerCase().trim();
-      let sortie = 0;
+      let commandeSortie = 0;
+      let vendu = 0;
 
       for (const o of orders) {
         const oProd = (o.marchandise || '').toLowerCase().trim();
         const oVar = (o.variante || '').toLowerCase().trim();
-        if (oProd === prodLower && (!varLower || oVar === varLower)) {
-          const st = (o.statut || '').toLowerCase();
-          if (SORTIE_STATUS_KEYWORDS.some(k => st.includes(k))) {
-            sortie += Number(o.quantite) || 1;
+        if (oProd === prodLower && (!varLower || oVar.includes(varLower))) {
+          const qty = Number(o.quantite) || 1;
+          const st = String(o.statut || '');
+          const lbl = String(o.statutLabel || '');
+
+          if (st.includes('DELIVERED') || lbl.includes('Livré')) {
+            vendu += qty;
+          } else if (
+            SORTIE_STATUS_KEYWORDS.some(k => st.toLowerCase().includes(k.toLowerCase()) || lbl.toLowerCase().includes(k.toLowerCase())) &&
+            !st.includes('RETURNED') && !lbl.includes('Retourné') &&
+            !st.includes('CANCELED') && !lbl.includes('Annulé')
+          ) {
+            commandeSortie += qty;
           }
         }
       }
 
-      const stockRestant = (Number(item.stockInitial) || 0) - sortie;
+      const initial = Number(item.stockInitial) || 0;
+      const stockRestant = Math.max(0, initial - commandeSortie - vendu);
       return {
         ...item,
-        sortie,
+        commandeSortie,
+        vendu,
+        sortie: commandeSortie,
         stockRestant,
-        valeurStock: Math.max(0, stockRestant) * (Number(item.coutAchat) || 0)
+        stockActuel: stockRestant,
+        stockVendable: stockRestant,
+        valeurStock: stockRestant * (Number(item.prixVente) || 0)
       };
     });
   }

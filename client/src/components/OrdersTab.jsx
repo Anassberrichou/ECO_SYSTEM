@@ -449,6 +449,7 @@ export function OrdersTab({
                     </span>
                     <p className="font-extrabold text-slate-900 text-sm mt-1">{order.destinataire}</p>
                     <p className="text-[11px] text-slate-500">📍 {order.ville} • {formatDateFR(order.date || order.createdAt)}</p>
+                    {order.adresse && <p className="text-[11px] text-slate-500 mt-0.5">{order.adresse}</p>}
                   </div>
                   <p className="font-black text-slate-900 text-base shrink-0">
                     {order.prix} <span className="text-xs font-normal text-slate-500">DH</span>
@@ -538,7 +539,7 @@ export function OrdersTab({
                 </th>
                 <th className="py-3 px-4">Code Suivi</th>
                 <th className="py-3 px-4">Date</th>
-                <th className="py-3 px-4">Destinataire & Ville</th>
+                <th className="py-3 px-4">Destinataire & Adresse</th>
                 <th className="py-3 px-4">Téléphone / WhatsApp</th>
                 <th className="py-3 px-4">Marchandise</th>
                 <th className="py-3 px-4">Prix (DH)</th>
@@ -617,12 +618,17 @@ export function OrdersTab({
                         {formatDateFR(order.date || order.createdAt)}
                       </td>
 
-                      {/* Destinataire & City */}
+                      {/* Destinataire & City & Address */}
                       <td className="py-3 px-4">
                         <p className="font-extrabold text-slate-900">{order.destinataire}</p>
                         <p className="text-[11px] text-slate-500 flex items-center gap-1 font-medium mt-0.5">
                           📍 {order.ville}
                         </p>
+                        {order.adresse && (
+                          <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[180px]" title={order.adresse}>
+                            {order.adresse}
+                          </p>
+                        )}
                       </td>
 
                       {/* Phone & Quick WhatsApp */}
