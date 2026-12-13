@@ -431,120 +431,98 @@ export function OrdersTab({
 
       {/* Orders Table (Desktop) & Cards (Mobile) */}
       <div className="md:bg-white md:rounded-2xl md:border md:border-slate-200/80 md:shadow-xs overflow-hidden">
-        {/* Mobile Card View */}
-        <div className="md:hidden space-y-3">
+        {/* Mobile Card View (Compact Maberr Style) */}
+        <div className="md:hidden bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
           {filteredOrders.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200 py-12 text-center text-slate-400 text-xs">
-              <Package className="w-8 h-8 text-slate-300 mx-auto mb-2 opacity-60" />
+            <div className="py-10 text-center text-slate-400 text-xs">
+              <Package className="w-7 h-7 text-slate-300 mx-auto mb-1.5 opacity-60" />
               Aucune commande trouvée.
             </div>
           ) : (
             filteredOrders.map((order) => (
-              <div key={order.id} className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 space-y-3">
-                {/* Header: Tracking code + Client + Date */}
-                <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-xs text-rose-600 bg-rose-50 px-2 py-0.5 rounded-lg">
-                        {order.codeSuivi || 'En attente'}
-                      </span>
-                      <span className="text-[11px] text-slate-400">
-                        {formatDateFR(order.date || order.createdAt)}
-                      </span>
-                    </div>
-                    <p className="font-extrabold text-slate-900 text-base mt-1">{order.destinataire}</p>
-                  </div>
+              <div key={order.id} className="p-3.5 space-y-1.5">
+                {/* Row 1: Code + Date + History/Sync/Maberr */}
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <StatusBadge status={order.statut} label={order.statutLabel} />
+                    <span className="font-mono font-bold text-[11px] px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200">
+                      {order.codeSuivi || 'En attente'}
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      {formatDateFR(order.date || order.createdAt)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
                     <button
                       onClick={() => setSelectedOrderHistory(order)}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                       title="Historique Maberr"
                     >
-                      <History className="w-4 h-4" />
+                      <History className="w-3.5 h-3.5" />
                     </button>
-                  </div>
-                </div>
-
-                {/* Ville & Téléphone */}
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="bg-slate-50 rounded-xl p-2.5">
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">Ville</span>
-                    <span className="font-bold text-slate-800">📍 {order.ville || '—'}</span>
-                  </div>
-                  <div className="bg-slate-50 rounded-xl p-2.5">
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">Téléphone</span>
-                    <span className="font-bold text-slate-900">{order.telephone}</span>
-                  </div>
-                </div>
-
-                {/* Adresse */}
-                {order.adresse && (
-                  <div className="bg-slate-50 rounded-xl px-3 py-2 text-xs">
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">Adresse</span>
-                    <p className="text-slate-700 font-medium">{order.adresse}</p>
-                  </div>
-                )}
-
-                {/* Product + Prix */}
-                <div className="bg-rose-50/40 border border-rose-100 rounded-xl px-3 py-2.5 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-extrabold text-slate-900 text-sm truncate">{order.marchandise}</p>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      {order.variante ? `${order.variante} • ` : ''}Qté: <span className="font-bold">{order.quantite || 1}</span>
-                    </p>
-                  </div>
-                  <p className="font-black text-rose-700 text-lg shrink-0">
-                    {order.prix} <span className="text-xs font-semibold">DH</span>
-                  </p>
-                </div>
-
-                {/* Commentaire */}
-                {order.commentaire && (
-                  <div className="bg-amber-50 border border-amber-200/70 rounded-xl px-3 py-2 text-xs text-amber-800 font-medium">
-                    💬 {order.commentaire}
-                  </div>
-                )}
-
-                {/* Footer Actions */}
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <a
-                      href={`tel:${order.telephone}`}
-                      className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center"
-                    >
-                      <Phone className="w-4 h-4" />
-                    </a>
-                    <button
-                      onClick={() => openWhatsAppCustomer(order, 'tracking')}
-                      className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center cursor-pointer"
-                    >
-                      <MessageCircle className="w-4 h-4" />
-                    </button>
-                    {!order.maberrSent && order.confirmation === 'Valider' && (
-                      <button
-                        onClick={() => onSendToMaberr(order.id)}
-                        className="px-3 py-2 rounded-xl bg-rose-600 text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
-                      >
-                        <Truck className="w-3.5 h-3.5" />
-                        <span>Maberr</span>
-                      </button>
-                    )}
                     {order.maberrSent && (
                       <button
                         onClick={() => onSyncOrder(order.id)}
-                        className="w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center cursor-pointer"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
                         title="Sync Maberr"
                       >
-                        <RefreshCw className="w-4 h-4" />
+                        <RefreshCw className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>
+                </div>
 
-                  <ConfirmationBadge
-                    status={order.confirmation}
-                    onChange={(newStatus) => onUpdateOrder(order.id, { confirmation: newStatus })}
-                  />
+                {/* Row 2-4: Name, Phone, Ville - Adresse, Product */}
+                <p className="font-extrabold text-slate-900 text-xs">{order.destinataire}</p>
+                <p className="text-xs text-slate-600 font-medium">{order.telephone}</p>
+                <p className="text-xs text-slate-700">
+                  <span className="font-semibold">{order.ville || '—'}</span>
+                  {order.adresse ? <span className="text-slate-500"> — {order.adresse}</span> : null}
+                </p>
+                <p className="text-xs font-semibold text-slate-800">
+                  {order.marchandise}
+                  {order.variante ? <span className="font-normal text-slate-500"> • {order.variante}</span> : null}
+                  <span className="font-normal text-slate-500"> • x{order.quantite || 1}</span>
+                </p>
+                {order.commentaire && (
+                  <p className="text-[11px] text-amber-700 font-medium">💬 {order.commentaire}</p>
+                )}
+
+                {/* Row 5: Price pill + Maberr Status + Round Call/WA + Confirmation */}
+                <div className="flex items-center justify-between gap-2 pt-1.5 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="px-2.5 py-0.5 rounded-full border border-slate-800 text-[11px] font-extrabold text-slate-900">
+                      {order.prix} DH
+                    </span>
+                    <StatusBadge status={order.statut} label={order.statutLabel} />
+                    <a
+                      href={`tel:${order.telephone}`}
+                      className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                    </a>
+                    <button
+                      onClick={() => openWhatsAppCustomer(order, 'tracking')}
+                      className="w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {!order.maberrSent && order.confirmation === 'Valider' && (
+                      <button
+                        onClick={() => onSendToMaberr(order.id)}
+                        className="px-2.5 py-1 rounded-full bg-rose-600 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Truck className="w-3 h-3" />
+                        <span>Maberr</span>
+                      </button>
+                    )}
+                    <ConfirmationBadge
+                      status={order.confirmation}
+                      onChange={(newStatus) => onUpdateOrder(order.id, { confirmation: newStatus })}
+                    />
+                  </div>
                 </div>
               </div>
             ))
