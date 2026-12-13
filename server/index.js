@@ -1296,7 +1296,12 @@ setInterval(async () => {
 
 (async () => {
   if (typeof db.init === 'function') {
-    await db.init();
+    try {
+      await db.init();
+    } catch (err) {
+      console.error('⚠️ Initial db.init() failed, retrying in 5s:', err.message);
+      setTimeout(() => db.init().catch(e => console.error('⚠️ Retry db.init() failed:', e.message)), 5000);
+    }
   }
 
   app.listen(PORT, () => {
