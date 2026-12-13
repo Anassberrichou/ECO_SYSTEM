@@ -359,25 +359,28 @@ export function LeadsTab({
       </div>
 
       {/* Leads Table (Desktop) & Cards (Mobile) */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+      <div className="md:bg-white md:rounded-2xl md:border md:border-slate-200/80 md:shadow-xs overflow-hidden">
         {/* Mobile Card View */}
-        <div className="md:hidden divide-y divide-slate-100">
+        <div className="md:hidden space-y-3">
           {filteredLeads.length === 0 ? (
-            <div className="py-12 text-center text-slate-400 text-xs">
+            <div className="bg-white rounded-2xl border border-slate-200 py-12 text-center text-slate-400 text-xs">
               <Users className="w-8 h-8 text-slate-300 mx-auto mb-2 opacity-60" />
               Aucun lead ne correspond aux critères sélectionnés.
             </div>
           ) : (
             filteredLeads.map((lead) => (
-              <div key={lead.id} className="p-4 space-y-3">
-                {/* Top row: Name + Date + Actions */}
-                <div className="flex items-start justify-between gap-2">
+              <div
+                key={lead.id}
+                className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 space-y-3"
+              >
+                {/* Header: Name + Source/Date + Edit/Delete */}
+                <div className="flex items-start justify-between gap-3 pb-2.5 border-b border-slate-100">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
                         onClick={() => setEditingLead(lead)}
-                        className="font-extrabold text-slate-900 hover:text-purple-700 text-sm text-left cursor-pointer"
+                        className="font-extrabold text-slate-900 hover:text-purple-700 text-base leading-snug text-left cursor-pointer"
                       >
                         {lead.nom || 'Sans nom'}
                       </button>
@@ -387,12 +390,17 @@ export function LeadsTab({
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-400 font-mono mt-0.5">
-                      {formatDateFR(lead.date || lead.createdAt)} • {lead.source || 'Manuel'}
-                    </p>
+                    <div className="flex items-center gap-2 mt-1">
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                        {lead.source || 'Manuel'}
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {formatDateFR(lead.date || lead.createdAt)}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       onClick={() => setEditingLead(lead)}
                       title="Modifier"
@@ -410,43 +418,74 @@ export function LeadsTab({
                   </div>
                 </div>
 
-                {/* Location: Ville + Adresse */}
-                <div className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 space-y-0.5">
-                  <p className="font-semibold">📍 {lead.ville || 'Ville non spécifiée'}</p>
-                  {lead.adresse && <p className="text-[11px] text-slate-500">{lead.adresse}</p>}
-                  {lead.commentaire && (
-                    <p className="text-[11px] text-amber-700 font-medium pt-0.5">💬 {lead.commentaire}</p>
-                  )}
+                {/* Clear 2-column Grid: Ville & Téléphone */}
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="bg-slate-50 rounded-xl p-2.5">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
+                      Ville
+                    </span>
+                    <span className="font-bold text-slate-800">
+                      📍 {lead.ville || '—'}
+                    </span>
+                  </div>
+                  <div className="bg-slate-50 rounded-xl p-2.5">
+                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
+                      Téléphone
+                    </span>
+                    <span className="font-bold text-slate-900 tracking-wide">
+                      {lead.telephone}
+                    </span>
+                  </div>
                 </div>
 
-                {/* Product & Price */}
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0">
-                    <p className="font-bold text-slate-900 truncate">{lead.produit || 'Produit non défini'}</p>
-                    <p className="text-[11px] text-slate-500">
-                      {lead.variante ? `${lead.variante} • ` : ''}Qté: {lead.quantite || 1}
-                    </p>
-                  </div>
-                  <p className="font-black text-slate-900 text-base shrink-0">
-                    {lead.prix} <span className="text-xs font-normal text-slate-500">DH</span>
+                {/* Adresse */}
+                <div className="bg-slate-50 rounded-xl px-3 py-2 text-xs">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
+                    Adresse
+                  </span>
+                  <p className="text-slate-700 font-medium leading-relaxed">
+                    {lead.adresse || '—'}
                   </p>
                 </div>
 
-                {/* Phone + Quick Actions + Confirmation */}
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
+                {/* Product + Variante + Prix */}
+                <div className="bg-indigo-50/50 border border-indigo-100 rounded-xl px-3 py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-extrabold text-slate-900 text-sm truncate">
+                      {lead.produit || 'Produit non défini'}
+                    </p>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {lead.variante ? `${lead.variante} • ` : ''}Qté: <span className="font-bold">{lead.quantite || 1}</span>
+                    </p>
+                  </div>
+                  <p className="font-black text-indigo-700 text-lg shrink-0">
+                    {lead.prix} <span className="text-xs font-semibold">DH</span>
+                  </p>
+                </div>
+
+                {/* Commentaire (if present) */}
+                {lead.commentaire && (
+                  <div className="bg-amber-50 border border-amber-200/70 rounded-xl px-3 py-2 text-xs text-amber-800 font-medium">
+                    💬 {lead.commentaire}
+                  </div>
+                )}
+
+                {/* Footer: Call / WhatsApp + Confirmation */}
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-slate-800 text-xs">{lead.telephone}</span>
                     <a
                       href={`tel:${lead.telephone}`}
-                      className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 text-blue-700 font-bold text-xs"
                     >
                       <Phone className="w-3.5 h-3.5" />
+                      <span>Appeler</span>
                     </a>
                     <button
                       onClick={() => openDirectWhatsApp(lead)}
-                      className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center cursor-pointer"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 font-bold text-xs cursor-pointer"
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
+                      <span>WhatsApp</span>
                     </button>
                   </div>
 
