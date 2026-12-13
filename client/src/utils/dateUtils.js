@@ -160,97 +160,101 @@ export function getOrderCandidateDates(o, activeStatusFilter = 'ALL') {
 
 export function getLeadCandidateDates(l) {
   if (!l) return [];
-  return [
-    l.date,
-    l.createdAt
-  ].filter(Boolean);
+  const primary = l.date || l.createdAt;
+  return primary ? [primary] : [];
+}
+
+function toLocalYYYYMMDD(d) {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function getPresetDateRange(mode) {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (mode === 'today') {
+    const s = toLocalYYYYMMDD(today);
+    return { start: s, end: s };
+  }
+  if (mode === 'yesterday') {
+    const y = new Date(today);
+    y.setDate(y.getDate() - 1);
+    const s = toLocalYYYYMMDD(y);
+    return { start: s, end: s };
+  }
+  if (mode === 'week' || mode === '7days') {
+    const start = new Date(today);
+    start.setDate(start.getDate() - 6);
+    return { start: toLocalYYYYMMDD(start), end: toLocalYYYYMMDD(today) };
+  }
+  if (mode === '30days') {
+    const start = new Date(today);
+    start.setDate(start.getDate() - 29);
+    return { start: toLocalYYYYMMDD(start), end: toLocalYYYYMMDD(today) };
+  }
+  if (mode === 'month') {
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    return { start: toLocalYYYYMMDD(start), end: toLocalYYYYMMDD(today) };
+  }
+  if (mode === 'lastMonth') {
+    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const end = new Date(now.getFullYear(), now.getMonth(), 0);
+    return { start: toLocalYYYYMMDD(start), end: toLocalYYYYMMDD(end) };
+  }
+  return null;
 }
 
 export function filterByDate(items, dateFilterMode, exactDateStr, startDateStr, endDateStr, dateFieldExtractor) {
   if (!items || !Array.isArray(items)) return [];
-  
-  // If no date filter is active at all
+
   const hasFilter = (dateFilterMode && dateFilterMode !== 'all') || !!exactDateStr || !!startDateStr;
   if (!hasFilter) return items;
 
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  const todayStr = `${yyyy}-${mm}-${dd}`;
-
   const activeExactTarget = exactDateStr || (dateFilterMode === 'exact' ? exactDateStr : null);
+  const presetRange = !activeExactTarget ? getPresetDateRange(dateFilterMode) : null;
+
+  const startTarget = activeExactTarget
+    ? normalizeToYYYYMMDD(activeExactTarget)
+    : presetRange
+    ? presetRange.start
+    : startDateStr
+    ? normalizeToYYYYMMDD(startDateStr)
+    : null;
+
+  const endTarget = activeExactTarget
+    ? normalizeToYYYYMMDD(activeExactTarget)
+    : presetRange
+    ? presetRange.end
+    : endDateStr
+    ? normalizeToYYYYMMDD(endDateStr)
+    : startTarget;
 
   return items.filter(item => {
-    // Extract candidate dates
     let dates = [];
     if (typeof dateFieldExtractor === 'function') {
       const ext = dateFieldExtractor(item);
       dates = Array.isArray(ext) ? ext.flat(Infinity).filter(Boolean) : [ext].filter(Boolean);
     } else {
-      dates = [
-        item.date,
-        item.createdAt,
-        item.dateEnvoi,
-        item.dateCreation,
-        item.uploadedAt
-      ].filter(Boolean);
+      const primary = item.date || item.createdAt || item.dateEnvoi || item.dateCreation || item.uploadedAt;
+      dates = primary ? [primary] : [];
     }
 
     if (dates.length === 0) return false;
+    if (!startTarget) return true;
 
-    // 1. Single Exact Date Selected (highest priority)
-    if (activeExactTarget) {
-      return dates.some(dVal => isSameExactDate(dVal, activeExactTarget));
+    if (startTarget === endTarget) {
+      return dates.some(dVal => isSameExactDate(dVal, startTarget));
     }
 
-    // 2. Mode 'today'
-    if (dateFilterMode === 'today') {
-      return dates.some(dVal => isSameExactDate(dVal, todayStr));
-    }
-
-    // 3. Mode 'week' (last 7 days)
-    if (dateFilterMode === 'week') {
-      const weekAgo = new Date(now.getTime() - 7 * 86400000);
-      return dates.some(dVal => {
-        const norm = normalizeToYYYYMMDD(dVal);
-        if (!norm) return false;
-        const d = new Date(norm + 'T00:00:00');
-        return !isNaN(d.getTime()) && d >= weekAgo;
-      });
-    }
-
-    // 4. Mode 'month' (current month)
-    if (dateFilterMode === 'month') {
-      return dates.some(dVal => {
-        const norm = normalizeToYYYYMMDD(dVal);
-        if (!norm) return false;
-        const d = new Date(norm + 'T00:00:00');
-        return !isNaN(d.getTime()) && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-      });
-    }
-
-    // 5. Mode 'custom' or Date Range (startDateStr to endDateStr)
-    if (dateFilterMode === 'custom' || startDateStr) {
-      const startTarget = startDateStr ? normalizeToYYYYMMDD(startDateStr) : null;
-      const endTarget = endDateStr ? normalizeToYYYYMMDD(endDateStr) : startTarget;
-
-      if (startTarget && startTarget === endTarget) {
-        return dates.some(dVal => isSameExactDate(dVal, startTarget));
-      }
-
-      if (startTarget) {
-        const startTime = new Date(startTarget + 'T00:00:00').getTime();
-        const endTime = new Date((endTarget || startTarget) + 'T23:59:59').getTime();
-        return dates.some(dVal => {
-          const norm = normalizeToYYYYMMDD(dVal);
-          if (!norm) return false;
-          const t = new Date(norm + 'T12:00:00').getTime();
-          return t >= startTime && t <= endTime;
-        });
-      }
-    }
-
-    return true;
+    const startTime = new Date(startTarget + 'T00:00:00').getTime();
+    const endTime = new Date((endTarget || startTarget) + 'T23:59:59').getTime();
+    return dates.some(dVal => {
+      const norm = normalizeToYYYYMMDD(dVal);
+      if (!norm) return false;
+      const t = new Date(norm + 'T12:00:00').getTime();
+      return t >= startTime && t <= endTime;
+    });
   });
 }

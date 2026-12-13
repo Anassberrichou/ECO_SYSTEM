@@ -1,5 +1,21 @@
-import React, { useState } from 'react';
-import { Calendar, X, RotateCcw, Filter, ChevronDown } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { Calendar, ChevronDown, RotateCcw } from 'lucide-react';
+import { getPresetDateRange } from '../utils/dateUtils';
+
+const PRESETS = [
+  { id: 'all', label: 'Depuis le lancement' },
+  { id: 'today', label: "Aujourd'hui" },
+  { id: 'yesterday', label: 'Hier' },
+  { id: 'week', label: '7 derniers jours' },
+  { id: '30days', label: '30 derniers jours' },
+  { id: 'month', label: 'Ce mois' },
+  { id: 'lastMonth', label: 'Le mois dernier' },
+  { id: 'custom', label: 'Custom Range' }
+];
+
+function fmtSlash(yyyyMmDd) {
+  return yyyyMmDd ? yyyyMmDd.replace(/-/g, '/') : '';
+}
 
 export function DateFilterBar({
   dateFilter,
@@ -10,165 +26,149 @@ export function DateFilterBar({
   setCustomStart,
   customEnd,
   setCustomEnd,
-  activeCount = null,
-  label = 'Filtrer par date :'
+  activeCount = null
 }) {
-  const [showRange, setShowRange] = useState(false);
+  const [open, setOpen] = useState(false);
+  const dropdownRef = useRef(null);
 
-  const handlePresetClick = (presetId) => {
-    setDateFilter(presetId);
-    setShowRange(false);
-    if (presetId !== 'exact' && presetId !== 'custom') {
-      if (setExactDate) setExactDate('');
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleSelect = (id) => {
+    setDateFilter(id);
+    if (setExactDate) setExactDate('');
+    if (id !== 'custom') {
       if (setCustomStart) setCustomStart('');
       if (setCustomEnd) setCustomEnd('');
-    }
-  };
-
-  const handleExactDateChange = (val) => {
-    if (setExactDate) setExactDate(val);
-    if (val) {
-      setDateFilter('exact');
-      if (setCustomStart) setCustomStart('');
-      if (setCustomEnd) setCustomEnd('');
+      setOpen(false);
     } else {
-      setDateFilter('all');
+      setOpen(false);
     }
   };
 
   const handleReset = () => {
     setDateFilter('all');
-    setShowRange(false);
     if (setExactDate) setExactDate('');
     if (setCustomStart) setCustomStart('');
     if (setCustomEnd) setCustomEnd('');
+    setOpen(false);
   };
 
-  const hasActiveFilter = dateFilter !== 'all' || !!exactDate || !!customStart;
-
-  // Format exactDate to French DD/MM/YYYY for display badge
-  const formatDisplayDate = (dStr) => {
-    if (!dStr) return '';
-    const parts = dStr.split('-');
-    if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
-    return dStr;
+  const getButtonText = () => {
+    if (dateFilter === 'custom' || customStart || customEnd) {
+      if (customStart && customEnd) return `${fmtSlash(customStart)} - ${fmtSlash(customEnd)}`;
+      if (customStart) return `À partir du ${fmtSlash(customStart)}`;
+      return 'Custom Range';
+    }
+    const range = getPresetDateRange(dateFilter);
+    if (range) {
+      return `${fmtSlash(range.start)} - ${fmtSlash(range.end)}`;
+    }
+    return 'Depuis le lancement';
   };
+
+  const activePreset = PRESETS.find((p) => p.id === dateFilter) || PRESETS[0];
+  const isFiltered = dateFilter !== 'all' || !!exactDate || !!customStart;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-2.5 rounded-2xl border border-slate-200/80 text-xs">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-1.5 font-extrabold text-slate-800 mr-1">
-          <Calendar className="w-4 h-4 text-rose-600" />
-          <span className="hidden sm:inline">{label}</span>
-        </div>
-
-        {/* Preset Buttons */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { id: 'all', label: 'Toutes dates' },
-            { id: 'today', label: "Aujourd'hui" },
-            { id: 'week', label: 'Cette semaine' },
-            { id: 'month', label: 'Ce mois' },
-          ].map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => handlePresetClick(f.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
-                dateFilter === f.id && !exactDate && !customStart
-                  ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
-                  : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Exact Single Date Picker */}
-        <div className="flex items-center gap-1.5 border-l border-slate-200 pl-2">
-          <span className="text-slate-600 font-extrabold text-[11px] hidden md:inline">Date exacte :</span>
-          <input
-            type="date"
-            value={exactDate || ''}
-            onChange={(e) => handleExactDateChange(e.target.value)}
-            className={`px-2.5 py-1 rounded-xl border text-xs font-bold font-mono focus:outline-none focus:ring-2 focus:ring-rose-500/20 cursor-pointer transition-all ${
-              exactDate || dateFilter === 'exact'
-                ? 'bg-rose-50 border-rose-500 text-rose-900 font-black shadow-xs'
-                : 'bg-white border-slate-200 text-slate-700'
-            }`}
-          />
-        </div>
-
-        {/* Range mode toggle button */}
+    <div className="flex flex-wrap items-center gap-2.5 text-xs">
+      {/* Maberr-style Date Range Dropdown */}
+      <div className="relative" ref={dropdownRef}>
         <button
           type="button"
-          onClick={() => setShowRange(!showRange)}
-          className={`px-2.5 py-1 rounded-xl border font-bold text-[11px] cursor-pointer transition-all ${
-            showRange || customStart
-              ? 'bg-slate-900 text-white border-slate-900'
-              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+          onClick={() => setOpen((o) => !o)}
+          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+            isFiltered
+              ? 'bg-rose-50/60 border-rose-300 text-slate-900 shadow-2xs'
+              : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
           }`}
         >
-          Période (Du/Au)
+          <Calendar className="w-4 h-4 text-slate-500" />
+          <span className="font-mono">{getButtonText()}</span>
+          {dateFilter !== 'all' && dateFilter !== 'custom' && (
+            <span className="text-[11px] font-bold text-rose-600 bg-rose-100 px-1.5 py-0.5 rounded-md">
+              {activePreset.label}
+            </span>
+          )}
+          <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
         </button>
 
-        {/* Range Input Fields if enabled */}
-        {(showRange || customStart) && (
-          <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200">
-            <input
-              type="date"
-              placeholder="Du"
-              value={customStart || ''}
-              onChange={(e) => {
-                if (setCustomStart) setCustomStart(e.target.value);
-                if (setExactDate) setExactDate('');
-                setDateFilter('custom');
-              }}
-              className="px-2 py-0.5 text-xs font-mono font-bold"
-            />
-            <span className="text-slate-400 font-bold">à</span>
-            <input
-              type="date"
-              placeholder="Au"
-              value={customEnd || ''}
-              onChange={(e) => {
-                if (setCustomEnd) setCustomEnd(e.target.value);
-                if (setExactDate) setExactDate('');
-                setDateFilter('custom');
-              }}
-              className="px-2 py-0.5 text-xs font-mono font-bold"
-            />
+        {open && (
+          <div className="absolute left-0 mt-1.5 w-52 bg-white rounded-xl shadow-xl border border-slate-200 py-1 z-50 overflow-hidden">
+            {PRESETS.map((preset) => {
+              const isActive = dateFilter === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleSelect(preset.id)}
+                  className={`w-full text-left px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-rose-600 text-white'
+                      : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* Active Filter Info Badge & Reset Button */}
-      {hasActiveFilter && (
-        <div className="flex items-center gap-2">
-          {exactDate && (
-            <span className="px-2.5 py-1 rounded-xl bg-rose-100 text-rose-900 font-black text-[11px] border border-rose-200 flex items-center gap-1">
-              <span>📅 {formatDisplayDate(exactDate)}</span>
-            </span>
-          )}
-
-          {activeCount !== null && (
-            <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 font-black text-[10px]">
-              {activeCount} résultat{activeCount > 1 ? 's' : ''}
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={handleReset}
-            title="Réinitialiser les filtres de date"
-            className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-[11px] font-bold cursor-pointer transition-all"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Effacer le filtre</span>
-          </button>
+      {/* Custom Range Date Inputs */}
+      {(dateFilter === 'custom' || customStart || customEnd) && (
+        <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-xl border border-rose-200 shadow-2xs">
+          <input
+            type="date"
+            value={customStart || ''}
+            onChange={(e) => {
+              if (setCustomStart) setCustomStart(e.target.value);
+              if (setExactDate) setExactDate('');
+              setDateFilter('custom');
+            }}
+            className="text-xs font-mono font-bold text-slate-800 focus:outline-none cursor-pointer"
+          />
+          <span className="text-slate-400 font-bold">→</span>
+          <input
+            type="date"
+            value={customEnd || ''}
+            onChange={(e) => {
+              if (setCustomEnd) setCustomEnd(e.target.value);
+              if (setExactDate) setExactDate('');
+              setDateFilter('custom');
+            }}
+            className="text-xs font-mono font-bold text-slate-800 focus:outline-none cursor-pointer"
+          />
         </div>
+      )}
+
+      {/* Reset + Count */}
+      {isFiltered && (
+        <button
+          type="button"
+          onClick={handleReset}
+          title="Réinitialiser la date"
+          className="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] cursor-pointer transition-colors"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>Réinitialiser</span>
+        </button>
+      )}
+
+      {activeCount !== null && (
+        <span className="text-[11px] font-bold text-slate-400 ml-auto">
+          {activeCount} résultat{activeCount > 1 ? 's' : ''}
+        </span>
       )}
     </div>
   );
 }
+export default DateFilterBar;
