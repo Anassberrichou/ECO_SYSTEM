@@ -13,6 +13,7 @@ export function EditLeadModal({ lead, onClose, onSave, inventory, cities, team }
   const [commentaire, setCommentaire] = useState('');
   const [agent, setAgent] = useState('');
   const [confirmation, setConfirmation] = useState('Réserve');
+  const [transporteur, setTransporteur] = useState('maberr');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -28,6 +29,7 @@ export function EditLeadModal({ lead, onClose, onSave, inventory, cities, team }
     setCommentaire(lead.commentaire || '');
     setAgent(lead.agent || '');
     setConfirmation(lead.confirmation || 'Réserve');
+    setTransporteur(lead.transporteur || 'maberr');
   }, [lead]);
 
   if (!lead) return null;
@@ -63,7 +65,8 @@ export function EditLeadModal({ lead, onClose, onSave, inventory, cities, team }
         prix: Number(prix) || 0,
         commentaire: commentaire.trim(),
         agent: agent || 'Non assigné',
-        confirmation: overrideConfirmation || confirmation
+        confirmation: overrideConfirmation || confirmation,
+        transporteur
       });
       onClose();
     } finally {
@@ -244,7 +247,7 @@ export function EditLeadModal({ lead, onClose, onSave, inventory, cities, team }
             </div>
           </div>
 
-          {/* Statut Confirmation + Commentaire */}
+          {/* Statut Confirmation + Transporteur + Commentaire */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block font-bold text-slate-700 mb-1">Statut Confirmation</label>
@@ -259,22 +262,34 @@ export function EditLeadModal({ lead, onClose, onSave, inventory, cities, team }
                 <option value="Pas de reponse 2">📵 Pas de réponse 2 (WA)</option>
                 <option value="Pas de reponse 3">📵 Pas de réponse 3 (WA)</option>
                 <option value="Annuler">❌ Annuler (WA)</option>
-                <option value="Valider">✅ Valider → Maberr</option>
+                <option value="Valider">✅ Valider → Livraison</option>
               </select>
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Note / Commentaire</label>
-              <div className="relative">
-                <MessageSquare className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  value={commentaire}
-                  onChange={(e) => setCommentaire(e.target.value)}
-                  placeholder="Remarque pour le livreur..."
-                  className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 font-medium"
-                />
-              </div>
+              <label className="block font-bold text-slate-700 mb-1">Société de Livraison</label>
+              <select
+                value={transporteur}
+                onChange={(e) => setTransporteur(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 font-bold bg-white"
+              >
+                <option value="maberr">🔴 Maberr</option>
+                <option value="forcelog">🔵 Forcelog</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">Note / Commentaire</label>
+            <div className="relative">
+              <MessageSquare className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={commentaire}
+                onChange={(e) => setCommentaire(e.target.value)}
+                placeholder="Remarque pour le livreur..."
+                className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 font-medium"
+              />
             </div>
           </div>
         </div>
@@ -307,7 +322,7 @@ export function EditLeadModal({ lead, onClose, onSave, inventory, cities, team }
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-50"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Valider & Envoyer Maberr</span>
+              <span>Valider & Envoyer ({transporteur === 'forcelog' ? 'Forcelog' : 'Maberr'})</span>
             </button>
           </div>
         </div>

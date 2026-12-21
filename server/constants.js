@@ -101,6 +101,9 @@ function normalizeMaberrStatus(statusStr) {
     'ASMM', 'EVSMM', 'CLSMM', 'ENDOMMAGER', 'CONF', 'SJ2PR', 'SJ3PR'
   ];
   if (exactCodes.includes(upper)) return upper;
+  if (upper === 'CANCELLED') return 'CANCELED';
+  if (upper === 'NO_ANSWER') return 'NOANSWER';
+  if (upper === 'RELAUNCH') return 'RELENCE_NEW_CLIENT';
 
   // Pas de réponse variations (J1 / J2 / J3)
   if (str.includes('Pas de réponse') || str.includes('Pas Réponse') || str.includes('pas de reponse') || str.includes('Pas de reponse')) {

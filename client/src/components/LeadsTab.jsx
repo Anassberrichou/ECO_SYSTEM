@@ -447,10 +447,24 @@ export function LeadsTab({
                     </button>
                   </div>
 
-                  <ConfirmationBadge
-                    status={lead.confirmation}
-                    onChange={(newStatus) => onUpdateLead(lead.id, { confirmation: newStatus })}
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={lead.transporteur || 'maberr'}
+                      onChange={(e) => onUpdateLead(lead.id, { transporteur: e.target.value })}
+                      className={`text-[11px] font-bold px-2 py-1 rounded-lg border cursor-pointer outline-none ${
+                        lead.transporteur === 'forcelog'
+                          ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                          : 'bg-rose-50 text-rose-700 border-rose-200'
+                      }`}
+                    >
+                      <option value="maberr">Maberr</option>
+                      <option value="forcelog">Forcelog</option>
+                    </select>
+                    <ConfirmationBadge
+                      status={lead.confirmation}
+                      onChange={(newStatus) => onUpdateLead(lead.id, { confirmation: newStatus })}
+                    />
+                  </div>
                 </div>
               </div>
             ))
@@ -619,12 +633,25 @@ export function LeadsTab({
                         {lead.prix} <span className="text-xs font-normal text-slate-500">DH</span>
                       </td>
 
-                      {/* Source & Agent */}
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      {/* Source & Agent & Transporteur */}
+                      <td className="py-3 px-4 whitespace-nowrap space-y-1">
                         <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
                           {lead.source || 'WhatsApp'}
                         </span>
-                        <p className="text-[11px] text-slate-500 mt-0.5 font-medium">{lead.agent || 'Non assigné'}</p>
+                        <div>
+                          <select
+                            value={lead.transporteur || 'maberr'}
+                            onChange={(e) => onUpdateLead(lead.id, { transporteur: e.target.value })}
+                            className={`text-[11px] font-bold px-2 py-0.5 rounded-md border cursor-pointer outline-none ${
+                              lead.transporteur === 'forcelog'
+                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}
+                          >
+                            <option value="maberr">🔴 Maberr</option>
+                            <option value="forcelog">🔵 Forcelog</option>
+                          </select>
+                        </div>
                       </td>
 
                       {/* Confirmation Status */}

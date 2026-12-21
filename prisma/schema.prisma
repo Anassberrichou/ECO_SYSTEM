@@ -168,6 +168,7 @@ model Lead {
   agentUserId      String?
   assignedAgent    User?     @relation("AgentLeads", fields: [agentUserId], references: [id], onDelete: SetNull)
   confirmation     String?   // "Nouveau", "Appel en cours", "Validé", "Annulé"
+  transporteur     String    @default("maberr") // "maberr" | "forcelog"
   isDuplicate      Boolean   @default(false)
   duplicateOfId    String?
   duplicateReason  String?
@@ -204,7 +205,8 @@ model Order {
   adresse           String?
   commentaire       String?
   confirmation      String?
-  statut            String?   // Maberr raw status string e.g. "DELIVERED", "IN_TRANSIT"
+  transporteur      String    @default("maberr") // "maberr" | "forcelog"
+  statut            String?   // Maberr/Forcelog raw status string e.g. "DELIVERED", "IN_TRANSIT"
   statutLabel       String?   // Human-readable status label e.g. "Livré", "En transit"
   interditOuvrir    Boolean   @default(false)
   echange           Boolean   @default(false)

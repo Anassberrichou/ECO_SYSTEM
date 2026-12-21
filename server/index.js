@@ -3,6 +3,7 @@ const cors = require('cors');
 const path = require('path');
 const db = require('./db');
 const maberrService = require('./services/maberrService');
+const forcelogService = require('./services/forcelogService');
 const whatsappService = require('./services/whatsappService');
 const webhookService = require('./services/webhookService');
 const googleSheetSyncService = require('./services/googleSheetSyncService');
@@ -345,6 +346,14 @@ app.post('/api/leads', (req, res) => {
   }
 });
 
+async function sendOrderToCarrier(order, settings) {
+  const carrier = (order.transporteur || settings.defaultTransporteur || 'maberr').toLowerCase();
+  if (carrier === 'forcelog') {
+    return { carrier: 'forcelog', ...(await forcelogService.sendParcel(order, settings)) };
+  }
+  return { carrier: 'maberr', ...(await maberrService.sendParcel(order, settings)) };
+}
+
 async function autoSendConvertedOrderToMaberr(conversionResult, settings) {
   if (!conversionResult?.order) return null;
   if (settings.autoSendMaberrOnValidate === false) return null;
@@ -352,11 +361,13 @@ async function autoSendConvertedOrderToMaberr(conversionResult, settings) {
   const order = conversionResult.order;
   if (order.maberrSent) return { success: true, code: order.codeSuivi, alreadySent: true };
 
-  const maberrRes = await maberrService.sendParcel(order, settings);
-  if (maberrRes.success) {
-    const finalCode = maberrRes.code || order.codeSuivi;
+  const carrierRes = await sendOrderToCarrier(order, settings);
+  const carrierLabel = carrierRes.carrier === 'forcelog' ? 'Forcelog' : 'Maberr';
+  if (carrierRes.success) {
+    const finalCode = carrierRes.code || order.codeSuivi;
     const updatedOrder = db.updateOrder(order.id, {
       codeSuivi: finalCode,
+      transporteur: carrierRes.carrier,
       statut: "NEW_PARCEL",
       statutLabel: "🆕 En Attente",
       maberrSent: true,
@@ -366,11 +377,11 @@ async function autoSendConvertedOrderToMaberr(conversionResult, settings) {
       db.updateLead(conversionResult.lead.id, { orderCode: finalCode });
     }
     conversionResult.order = updatedOrder || { ...order, codeSuivi: finalCode, maberrSent: true };
-    db.logAction("MABERR_SENT", `Colis ${finalCode} auto-expédié vers Maberr lors de validation (${order.ville})`);
+    db.logAction("MABERR_SENT", `Colis ${finalCode} auto-expédié vers ${carrierLabel} lors de validation (${order.ville})`);
   } else {
-    db.logAction("MABERR_ERROR", `Échec auto-envoi Maberr pour ${order.codeSuivi}: ${maberrRes.message}`);
+    db.logAction("MABERR_ERROR", `Échec auto-envoi ${carrierLabel} pour ${order.codeSuivi}: ${carrierRes.message}`);
   }
-  return maberrRes;
+  return carrierRes;
 }
 
 app.put('/api/leads/:id', async (req, res) => {
@@ -580,18 +591,24 @@ app.delete('/api/orders/:id', (req, res) => {
   res.json({ success });
 });
 
-// Send single order to Maberr
+// Send single order to selected carrier (Maberr or Forcelog)
 app.post('/api/orders/:id/send-maberr', async (req, res) => {
   try {
-    const order = db.getOrderById(req.params.id);
+    let order = db.getOrderById(req.params.id);
     if (!order) return res.status(404).json({ success: false, message: "Commande introuvable" });
 
+    if (req.body?.transporteur) {
+      order = db.updateOrder(order.id, { transporteur: req.body.transporteur });
+    }
+
     const settings = db.getSettings();
-    const result = await maberrService.sendParcel(order, settings);
+    const result = await sendOrderToCarrier(order, settings);
+    const carrierLabel = result.carrier === 'forcelog' ? 'Forcelog' : 'Maberr';
 
     if (result.success) {
       const updated = db.updateOrder(order.id, {
         codeSuivi: result.code || order.codeSuivi,
+        transporteur: result.carrier,
         statut: "NEW_PARCEL",
         statutLabel: "🆕 En Attente",
         maberrSent: true,
@@ -601,12 +618,11 @@ app.post('/api/orders/:id/send-maberr', async (req, res) => {
           { status: "NEW_PARCEL", label: "🆕 En Attente", date: new Date().toISOString() }
         ]
       });
-      db.logAction("MABERR_SENT", `Colis ${updated.codeSuivi} expédié vers Maberr (${updated.ville})`);
-      // Background sync updated code and status to Google Sheet
-      googleSheetSyncService.updateOrderStatus(updated).catch(e => console.error('Sheet Sync Maberr Sent Error:', e.message));
+      db.logAction("MABERR_SENT", `Colis ${updated.codeSuivi} expédié vers ${carrierLabel} (${updated.ville})`);
+      googleSheetSyncService.updateOrderStatus(updated).catch(e => console.error('Sheet Sync Sent Error:', e.message));
       res.json({ success: true, data: updated, result });
     } else {
-      db.logAction("MABERR_ERROR", `Échec envoi colis ${order.codeSuivi}: ${result.message}`);
+      db.logAction("MABERR_ERROR", `Échec envoi ${carrierLabel} colis ${order.codeSuivi}: ${result.message}`);
       res.status(400).json({ success: false, message: result.message, raw: result.raw });
     }
   } catch (err) {
@@ -614,13 +630,12 @@ app.post('/api/orders/:id/send-maberr', async (req, res) => {
   }
 });
 
-// Bulk send validated unsent orders to Maberr
+// Bulk send validated unsent orders to their selected carrier (Maberr / Forcelog)
 app.post('/api/orders/bulk-send-maberr', async (req, res) => {
   try {
     const orders = db.getOrders();
     const settings = db.getSettings();
 
-    // Filter orders: confirmation == 'Valider' and not yet sent or status empty
     const eligibleOrders = orders.filter(o => o.confirmation === 'Valider' && !o.maberrSent);
 
     let sent = 0;
@@ -628,20 +643,21 @@ app.post('/api/orders/bulk-send-maberr', async (req, res) => {
     const details = [];
 
     for (const order of eligibleOrders) {
-      const result = await maberrService.sendParcel(order, settings);
+      const result = await sendOrderToCarrier(order, settings);
       if (result.success) {
         db.updateOrder(order.id, {
           codeSuivi: result.code || order.codeSuivi,
+          transporteur: result.carrier,
           statut: "NEW_PARCEL",
           statutLabel: "🆕 En Attente",
           maberrSent: true,
           lastSync: new Date().toISOString()
         });
         sent++;
-        details.push({ id: order.id, code: result.code, status: "OK" });
+        details.push({ id: order.id, code: result.code, carrier: result.carrier, status: "OK" });
       } else {
         errors++;
-        details.push({ id: order.id, code: order.codeSuivi, status: "ERROR", error: result.message });
+        details.push({ id: order.id, code: order.codeSuivi, carrier: result.carrier, status: "ERROR", error: result.message });
       }
       await new Promise(r => setTimeout(r, 300));
     }
@@ -653,14 +669,17 @@ app.post('/api/orders/bulk-send-maberr', async (req, res) => {
   }
 });
 
-// Sync single order tracking with Maberr
+// Sync single order tracking with its carrier (Maberr or Forcelog)
 app.post('/api/orders/:id/sync', async (req, res) => {
   try {
     const order = db.getOrderById(req.params.id);
     if (!order) return res.status(404).json({ success: false, message: "Commande introuvable" });
 
     const settings = db.getSettings();
-    const result = await maberrService.trackParcel(order.codeSuivi, settings);
+    const carrier = (order.transporteur || 'maberr').toLowerCase();
+    const result = carrier === 'forcelog'
+      ? await forcelogService.trackParcel(order.codeSuivi, settings)
+      : await maberrService.trackParcel(order.codeSuivi, settings);
 
     if (result.success) {
       const history = order.trackingHistory || [];
@@ -728,17 +747,36 @@ async function applyMaberrSyncUpdates(syncResult, { delayWhatsAppMs = 0 } = {}) 
   }
 }
 
-// Bulk sync all active orders from Maberr
+// Bulk sync all active orders from Maberr & Forcelog
 app.post('/api/orders/bulk-sync-maberr', async (req, res) => {
   try {
     const orders = db.getOrders();
     const settings = db.getSettings();
 
-    const result = await maberrService.syncOrders(orders, settings);
-    await applyMaberrSyncUpdates(result);
+    const maberrOrders = orders.filter(o => (o.transporteur || 'maberr') !== 'forcelog');
+    const forcelogOrders = orders.filter(o => o.transporteur === 'forcelog');
 
-    db.logAction("MABERR_BULK_SYNC", `Synchronisation Maberr: ${result.updated} statuts mis à jour, ${result.errors} erreurs.`);
-    res.json({ success: true, ...result });
+    const resMaberr = await maberrService.syncOrders(maberrOrders, settings);
+    const resForcelog = await forcelogService.syncOrders(forcelogOrders, settings);
+
+    await applyMaberrSyncUpdates(resMaberr);
+    await applyMaberrSyncUpdates(resForcelog);
+
+    const updated = resMaberr.updated + resForcelog.updated;
+    const errors = resMaberr.errors + resForcelog.errors;
+    db.logAction("MABERR_BULK_SYNC", `Synchronisation (Maberr + Forcelog): ${updated} statuts mis à jour, ${errors} erreurs.`);
+    res.json({ success: true, updated, errors, details: [...resMaberr.details, ...resForcelog.details] });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Test Forcelog API connection
+app.post('/api/forcelog/test', async (req, res) => {
+  try {
+    const settings = { ...db.getSettings(), ...(req.body || {}) };
+    const result = await forcelogService.testConnection(settings);
+    res.json(result);
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -1199,6 +1237,67 @@ app.post('/api/webhooks/maberr', async (req, res) => {
   }
 });
 
+// ─── FORCELOG DELIVERY REAL-TIME WEBHOOK ────────────────────
+app.post('/api/webhooks/forcelog', async (req, res) => {
+  try {
+    const body = req.body || {};
+    console.log('📦 [Forcelog Webhook] Reçu:', JSON.stringify(body).substring(0, 400));
+
+    const data = body.data || body;
+    const codeSuivi = String(data.parcel_code || body.parcel_code || '').trim();
+    const rawStatus = String(data.secondary_status || data.status || body.status || '').trim();
+
+    if (!codeSuivi || !rawStatus) {
+      return res.status(200).json({ success: true, ignored: true, message: 'Code ou statut manquant' });
+    }
+
+    const orders = db.getOrders();
+    const order = orders.find(o => String(o.codeSuivi || '').trim().toLowerCase() === codeSuivi.toLowerCase());
+
+    if (!order) {
+      console.log(`⚠️ [Forcelog Webhook] Commande introuvable pour code: ${codeSuivi}`);
+      return res.status(200).json({ success: true, found: false, codeSuivi });
+    }
+
+    const normalized = normalizeMaberrStatus(rawStatus);
+    const label = MABERR_STATUS_LABELS[normalized] || rawStatus;
+    const changed = order.statut !== normalized;
+
+    const history = Array.isArray(order.trackingHistory) ? [...order.trackingHistory] : [];
+    if (changed) {
+      history.push({
+        status: normalized,
+        label,
+        date: new Date().toISOString(),
+        source: 'forcelog_webhook',
+        agent: data.delivery_agent || undefined
+      });
+    }
+
+    const updated = db.updateOrder(order.id, {
+      transporteur: 'forcelog',
+      statut: normalized,
+      statutLabel: label,
+      lastSync: new Date().toISOString(),
+      trackingHistory: history
+    });
+
+    if (changed) {
+      db.logAction('FORCELOG_WEBHOOK', `Webhook Forcelog: ${codeSuivi} → ${label}`);
+      try {
+        await sendStatusWhatsApp(updated, normalized);
+      } catch (e) {
+        console.error('Auto-WA Forcelog webhook error:', e.message);
+      }
+    }
+
+    return res.json({ success: true, updated: changed, codeSuivi, statut: normalized, statutLabel: label });
+  } catch (err) {
+    console.error('❌ [Forcelog Webhook] Error:', err.message);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 app.get('/api/webhooks/logs', (req, res) => {
   res.json({ success: true, data: webhookService.getWebhookLogs() });
 });
@@ -1280,13 +1379,18 @@ setInterval(async () => {
   try {
     const settings = db.getSettings();
     if (settings.autoSyncMaberr !== false) {
-      console.log('⏰ Auto-syncing orders with Maberr API (30 min)...');
+      console.log('⏰ Auto-syncing orders with Maberr & Forcelog API (30 min)...');
       const orders = db.getOrders();
-      const res = await maberrService.syncOrders(orders, settings);
-      if (res.updated > 0) {
-        await applyMaberrSyncUpdates(res, { delayWhatsAppMs: 2000 });
-        db.logAction("MABERR_AUTO_SYNC", `Auto-sync (30 min): ${res.updated} statuts mis à jour depuis Maberr.`);
-        console.log(`✅ Auto-sync: ${res.updated} status updated and saved.`);
+      const maberrOrders = orders.filter(o => (o.transporteur || 'maberr') !== 'forcelog');
+      const forcelogOrders = orders.filter(o => o.transporteur === 'forcelog');
+      const resM = await maberrService.syncOrders(maberrOrders, settings);
+      const resF = await forcelogService.syncOrders(forcelogOrders, settings);
+      const totalUpdated = resM.updated + resF.updated;
+      if (resM.updated > 0) await applyMaberrSyncUpdates(resM, { delayWhatsAppMs: 2000 });
+      if (resF.updated > 0) await applyMaberrSyncUpdates(resF, { delayWhatsAppMs: 2000 });
+      if (totalUpdated > 0) {
+        db.logAction("MABERR_AUTO_SYNC", `Auto-sync (30 min): ${totalUpdated} statuts mis à jour (Maberr + Forcelog).`);
+        console.log(`✅ Auto-sync: ${totalUpdated} status updated and saved.`);
       }
     }
   } catch (e) {

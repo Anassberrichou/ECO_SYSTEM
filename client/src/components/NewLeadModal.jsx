@@ -14,6 +14,7 @@ export function NewLeadModal({ isOpen, onClose, onSave, inventory, cities, team 
   const [adresse, setAdresse] = useState('');
   const [commentaire, setCommentaire] = useState('');
   const [source, setSource] = useState('WhatsApp');
+  const [transporteur, setTransporteur] = useState('maberr');
   const [agent, setAgent] = useState((team && team[0]?.nom) || '');
   const [isCustomProduct, setIsCustomProduct] = useState(false);
   const [isCustomVariant, setIsCustomVariant] = useState(false);
@@ -82,6 +83,7 @@ export function NewLeadModal({ isOpen, onClose, onSave, inventory, cities, team 
       adresse,
       commentaire,
       source,
+      transporteur,
       agent,
       confirmation: 'Réserve',
     });
@@ -297,8 +299,8 @@ export function NewLeadModal({ isOpen, onClose, onSave, inventory, cities, team 
             </div>
           </div>
 
-          {/* Source & Assigned Agent */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* Source, Transporteur & Assigned Agent */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block font-bold text-slate-700 mb-1">Source du Lead</label>
               <select
@@ -311,6 +313,17 @@ export function NewLeadModal({ isOpen, onClose, onSave, inventory, cities, team 
                 <option value="TikTok">🎵 TikTok Ads</option>
                 <option value="Appel">📞 Appel Téléphonique</option>
                 <option value="Site Web">🌐 Site Web / Landing Page</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Transporteur</label>
+              <select
+                value={transporteur}
+                onChange={(e) => setTransporteur(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500/20 font-bold"
+              >
+                <option value="maberr">🔴 Maberr</option>
+                <option value="forcelog">🔵 Forcelog</option>
               </select>
             </div>
 

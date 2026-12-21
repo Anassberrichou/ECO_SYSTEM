@@ -155,6 +155,7 @@ class SupabaseDatabase {
       source: l.source || '',
       agent: l.agentUsername || 'Non assigné',
       confirmation: l.confirmation || 'Nouveau',
+      transporteur: l.transporteur || 'maberr',
       isDuplicate: Boolean(l.isDuplicate),
       duplicateOfId: l.duplicateOfId || null,
       duplicateReason: l.duplicateReason || null,
@@ -177,6 +178,7 @@ class SupabaseDatabase {
       prix: Number(o.prix) || 0,
       commentaire: o.commentaire || '',
       confirmation: o.confirmation || 'Valider',
+      transporteur: o.transporteur || 'maberr',
       statut: o.statut || 'En attente',
       statutLabel: o.statutLabel || o.statut || 'En attente',
       interditOuvrir: Boolean(o.interditOuvrir),
@@ -301,7 +303,10 @@ class SupabaseDatabase {
             autoWhatsAppOnLeadStatus: s.autoWhatsAppOnLeadStatus !== false,
             autoSendMaberrOnValidate: s.autoSendMaberrOnValidate !== false,
             enableGoogleSheetSync: Boolean(s.enableGoogleSheetSync),
-            googleSheetWebhookUrl: s.googleSheetWebhookUrl || ''
+            googleSheetWebhookUrl: s.googleSheetWebhookUrl || '',
+            forcelogApiToken: s.forcelogApiToken || '',
+            forcelogBaseUrl: s.forcelogBaseUrl || 'https://api.forcelog.ma/customer',
+            defaultTransporteur: s.defaultTransporteur || 'maberr'
           }
         },
         create: {
@@ -319,7 +324,10 @@ class SupabaseDatabase {
             autoWhatsAppOnLeadStatus: s.autoWhatsAppOnLeadStatus !== false,
             autoSendMaberrOnValidate: s.autoSendMaberrOnValidate !== false,
             enableGoogleSheetSync: Boolean(s.enableGoogleSheetSync),
-            googleSheetWebhookUrl: s.googleSheetWebhookUrl || ''
+            googleSheetWebhookUrl: s.googleSheetWebhookUrl || '',
+            forcelogApiToken: s.forcelogApiToken || '',
+            forcelogBaseUrl: s.forcelogBaseUrl || 'https://api.forcelog.ma/customer',
+            defaultTransporteur: s.defaultTransporteur || 'maberr'
           }
         }
       })
@@ -405,6 +413,7 @@ class SupabaseDatabase {
       source: leadData.source || 'Manuel',
       agent: leadData.agent || 'Non assigné',
       confirmation: leadData.confirmation || 'Nouveau',
+      transporteur: leadData.transporteur || this.data.settings.defaultTransporteur || 'maberr',
       isDuplicate: dupCheck ? true : false,
       duplicateOfId: dupCheck ? dupCheck.duplicateOfId : null,
       duplicateReason: dupCheck ? dupCheck.duplicateReason : null,
@@ -432,6 +441,7 @@ class SupabaseDatabase {
           source: lead.source,
           agentUsername: lead.agent,
           confirmation: lead.confirmation,
+          transporteur: lead.transporteur,
           isDuplicate: lead.isDuplicate,
           duplicateOfId: lead.duplicateOfId,
           duplicateReason: lead.duplicateReason
@@ -466,6 +476,7 @@ class SupabaseDatabase {
           source: updated.source,
           agentUsername: updated.agent,
           confirmation: updated.confirmation,
+          transporteur: updated.transporteur || 'maberr',
           convertedOrderId: updated.convertedOrderId,
           orderCode: updated.orderCode
         }
@@ -515,6 +526,7 @@ class SupabaseDatabase {
       prix: Number(orderData.prix) || 0,
       commentaire: orderData.commentaire || '',
       confirmation: orderData.confirmation || 'Valider',
+      transporteur: orderData.transporteur || this.data.settings.defaultTransporteur || 'maberr',
       statut: orderData.statut || 'En attente',
       statutLabel: orderData.statutLabel || orderData.statut || 'En attente',
       interditOuvrir: Boolean(orderData.interditOuvrir),
@@ -545,6 +557,7 @@ class SupabaseDatabase {
           prix: order.prix,
           commentaire: order.commentaire,
           confirmation: order.confirmation,
+          transporteur: order.transporteur,
           statut: order.statut,
           statutLabel: order.statutLabel,
           interditOuvrir: order.interditOuvrir,
@@ -583,6 +596,7 @@ class SupabaseDatabase {
           prix: Number(updated.prix) || 0,
           commentaire: updated.commentaire,
           confirmation: updated.confirmation,
+          transporteur: updated.transporteur || 'maberr',
           statut: updated.statut,
           statutLabel: updated.statutLabel,
           interditOuvrir: Boolean(updated.interditOuvrir),
@@ -639,6 +653,7 @@ class SupabaseDatabase {
       prix: lead.prix || 0,
       commentaire: lead.commentaire,
       confirmation: 'Valider',
+      transporteur: lead.transporteur || this.data.settings.defaultTransporteur || 'maberr',
       statut: 'En attente',
       statutLabel: 'En attente'
     });

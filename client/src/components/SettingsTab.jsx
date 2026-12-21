@@ -37,6 +37,8 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast }) {
   const [formData, setFormData] = useState(settings || {});
   const [testingMaberr, setTestingMaberr] = useState(false);
   const [maberrTestResult, setMaberrTestResult] = useState(null);
+  const [testingForcelog, setTestingForcelog] = useState(false);
+  const [forcelogTestResult, setForcelogTestResult] = useState(null);
 
   // WhatsApp Gateway states
   const [waGatewayStatus, setWaGatewayStatus] = useState({ status: 'DISCONNECTED', qrCode: null, phoneNumber: null, connected: false });
@@ -216,6 +218,26 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast }) {
       onShowToast('error', 'Erreur de test Maberr');
     } finally {
       setTestingMaberr(false);
+    }
+  };
+
+  const handleTestForcelog = async () => {
+    setTestingForcelog(true);
+    setForcelogTestResult(null);
+    try {
+      const r = await fetch('/api/forcelog/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(formData)
+      });
+      const res = await r.json();
+      setForcelogTestResult(res);
+      onShowToast(res.success ? 'success' : 'error', res.message);
+    } catch (e) {
+      setForcelogTestResult({ success: false, message: e.message });
+      onShowToast('error', 'Erreur de test Forcelog');
+    } finally {
+      setTestingForcelog(false);
     }
   };
 
@@ -614,6 +636,88 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast }) {
                     }`}
                   >
                     {maberrTestResult.message}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Section 1b: Forcelog API Connection */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
+                    <Truck className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-slate-900 text-sm">Connexion API Forcelog</h3>
+                    <p className="text-[11px] text-slate-500">2ème société de livraison (X-API-Key & Webhook temps réel)</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold text-slate-500">Par défaut :</span>
+                  <select
+                    value={formData.defaultTransporteur || 'maberr'}
+                    onChange={(e) => setFormData({ ...formData, defaultTransporteur: e.target.value })}
+                    className="px-2.5 py-1.5 text-xs font-bold rounded-xl border border-slate-200 bg-slate-50 focus:outline-none"
+                  >
+                    <option value="maberr">🔴 Maberr</option>
+                    <option value="forcelog">🔵 Forcelog</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Clé API Forcelog (X-API-Key)</label>
+                  <input
+                    type="password"
+                    placeholder="Votre X-API-Key Forcelog..."
+                    value={formData.forcelogApiToken || ''}
+                    onChange={(e) => setFormData({ ...formData, forcelogApiToken: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Webhook URL Forcelog (à copier dans Espace Client Forcelog)</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={`${webhookBase}/api/webhooks/forcelog`}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50 font-mono text-slate-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(`${webhookBase}/api/webhooks/forcelog`, 'forcelog_wh')}
+                      className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer shrink-0"
+                    >
+                      {copiedUrl === 'forcelog_wh' ? 'Copié ✓' : 'Copier'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={handleTestForcelog}
+                    disabled={testingForcelog}
+                    className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${testingForcelog ? 'animate-spin' : ''}`} />
+                    <span>{testingForcelog ? 'Test en cours...' : 'Tester Connexion Forcelog'}</span>
+                  </button>
+                </div>
+
+                {forcelogTestResult && (
+                  <div
+                    className={`p-3 rounded-xl text-xs font-medium ${
+                      forcelogTestResult.success
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        : 'bg-rose-50 text-rose-800 border border-rose-200'
+                    }`}
+                  >
+                    {forcelogTestResult.message}
                   </div>
                 )}
               </div>
