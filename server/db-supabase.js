@@ -774,8 +774,6 @@ class SupabaseDatabase {
       let leadsReserve = 0;
 
       for (const o of orders) {
-        // Historical archived orders from Sheet do NOT affect live manual stock
-        if (o.importedFromSheet) continue;
         // Only validated orders impact stock (Annuler in Confirmation = ignored)
         const conf = normText(o.confirmation || 'Valider');
         if (conf.includes('annul')) continue;
