@@ -225,7 +225,7 @@ export function OrdersTab({
     const phone = String(order.telephone || '').replace(/\D/g, '').replace(/^0/, '212');
     let msg = '';
     if (type === 'tracking') {
-      msg = `Salam ${order.destinataire || ''}, votre commande (${order.marchandise || 'colis'}) a été expédiée via Maberr Express. Votre code de suivi est: ${order.codeSuivi || ''}. Merci pour votre confiance !`;
+      msg = `Salam ${order.destinataire || ''}, votre commande (${order.marchandise || 'colis'}) a été expédiée via ${order.transporteur === 'forcelog' ? 'Forcelog' : 'Maberr Express'}. Votre code de suivi est: ${order.codeSuivi || ''}. Merci pour votre confiance !`;
     } else {
       msg = `Salam ${order.destinataire || ''}, nous confirmons votre commande de ${order.marchandise || ''} pour un montant de ${order.prix || 0} DH à ${order.ville || ''}. La livraison aura lieu sous 24-48h.`;
     }
@@ -295,13 +295,13 @@ export function OrdersTab({
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
         <div>
           <h2 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-            Gestion des Expéditions Maberr
+            Gestion des Expéditions & Livraisons
             <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-rose-100 text-rose-800">
               {filteredOrders.length} commande{filteredOrders.length > 1 ? 's' : ''}
             </span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Suivi temps réel des 39 statuts officiels Maberr Express, synchronisation et gestion des bordereaux.
+            Suivi temps réel des colis (Maberr & Forcelog), synchronisation et gestion des bordereaux.
           </p>
         </div>
 
@@ -333,7 +333,7 @@ export function OrdersTab({
             className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 font-bold text-xs transition-all cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin text-rose-600' : ''}`} />
-            <span>Sync Maberr</span>
+            <span>Sync Livraison</span>
           </button>
 
           {/* Add Order */}
@@ -483,7 +483,7 @@ export function OrdersTab({
                     <button
                       onClick={() => setSelectedOrderHistory(order)}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                      title="Historique Maberr"
+                      title="Historique de suivi"
                     >
                       <History className="w-3.5 h-3.5" />
                     </button>
@@ -491,7 +491,7 @@ export function OrdersTab({
                       <button
                         onClick={() => onSyncOrder(order.id)}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-                        title="Sync Maberr"
+                        title="Sync Livraison"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                       </button>
@@ -606,7 +606,7 @@ export function OrdersTab({
                 <th className="py-3 px-4">Téléphone / WhatsApp</th>
                 <th className="py-3 px-4">Marchandise</th>
                 <th className="py-3 px-4">Prix (DH)</th>
-                <th className="py-3 px-4">Statut Maberr</th>
+                <th className="py-3 px-4">Statut Livraison</th>
                 <th className="py-3 px-4">Confirmation</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
@@ -747,7 +747,7 @@ export function OrdersTab({
                           />
                           <button
                             onClick={() => setSelectedOrderHistory(order)}
-                            title="Détails du suivi & historique Maberr"
+                            title="Détails du suivi & historique"
                             className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                           >
                             <History className="w-4 h-4" />
@@ -813,7 +813,7 @@ export function OrdersTab({
                           {order.maberrSent && (
                             <button
                               onClick={() => onSyncOrder(order.id)}
-                              title="Actualiser le statut depuis Maberr"
+                              title="Actualiser le statut de livraison"
                               className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
                             >
                               <RefreshCw className="w-3.5 h-3.5" />
@@ -862,7 +862,7 @@ export function OrdersTab({
                 </div>
                 <div>
                   <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
-                    Historique Maberr Express
+                    Historique de Suivi Colis
                     <span className="text-xs font-mono font-bold text-rose-600 bg-rose-50 px-2.5 py-0.5 rounded-lg border border-rose-200">
                       {selectedOrderHistory.codeSuivi}
                     </span>

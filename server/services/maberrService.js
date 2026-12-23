@@ -174,7 +174,7 @@ class MaberrService {
     const results = { updated: 0, errors: 0, details: [] };
 
     for (const order of orders) {
-      if (!order.codeSuivi || order.importedFromSheet) continue;
+      if (!order.codeSuivi || String(order.codeSuivi).startsWith('HIST-')) continue;
 
       // Skip final status orders
       const current = String(order.statut || '');
