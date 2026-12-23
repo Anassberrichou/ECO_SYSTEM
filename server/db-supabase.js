@@ -770,7 +770,9 @@ class SupabaseDatabase {
 
     return this.data.inventory.map(item => {
       let commandeSortie = 0;
+      let commandeSortieLive = 0;
       let vendu = 0;
+      let venduLive = 0;
       let leadsReserve = 0;
 
       for (const o of orders) {
@@ -784,18 +786,25 @@ class SupabaseDatabase {
 
         const st = String(o.statut || '').toUpperCase();
         const lbl = normText(o.statutLabel || o.statut || '');
+        const isLive = !o.importedFromSheet;
 
-        // Livré -> Vendu
+        // Livré -> Vendu (historique + nouveau affichés, seuls les nouveaux déduits du stock saisi manuellement)
         if (st.includes('DELIVERED') || lbl.includes('livre')) {
           vendu += matchedQty;
+          if (isLive) venduLive += matchedQty;
         }
         // Reçu par client / Retourné -> revenu physiquement au stock (ni Vendu ni Sortie)
         else if (st.includes('RETURNED') || lbl.includes('retourne') || lbl.includes('recu par client')) {
           // Stock restored automatically
         }
+        // Ancienne commande importée déjà annulée/refusée -> pas en sortie active
+        else if (!isLive && (st.includes('CANCEL') || lbl.includes('annul') || st.includes('REFUS') || lbl.includes('refus'))) {
+          // Ignored for historical orders
+        }
         // Tout autre statut (En attente, En transit, En cours, Reporté, Pas de réponse, En cours de retour, etc.) -> Commande Sortie
         else {
           commandeSortie += matchedQty;
+          if (isLive) commandeSortieLive += matchedQty;
         }
       }
 
@@ -815,7 +824,7 @@ class SupabaseDatabase {
       const initial = Number(item.stockInitial) || 0;
       const prixVente = Number(item.prixVente) || 0;
       const coutAchat = Number(item.coutAchat) || 0;
-      const stockRestant = initial - commandeSortie - vendu;
+      const stockRestant = initial - commandeSortieLive - venduLive;
       const stockDisponible = stockRestant - leadsReserve;
       const alerte =
         stockRestant <= 0
