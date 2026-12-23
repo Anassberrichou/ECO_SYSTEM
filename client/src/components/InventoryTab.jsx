@@ -54,6 +54,8 @@ function getColorBadgeStyle(variante) {
 
 export function InventoryTab({
   inventory = [],
+  settings = {},
+  onSaveProductCode,
   onUpdateProduct,
   onDeleteProduct,
   onOpenNewProductModal
@@ -64,6 +66,10 @@ export function InventoryTab({
   const [editingItem, setEditingItem] = useState(null);
   const [restockItem, setRestockItem] = useState(null);
   const [restockQty, setRestockQty] = useState(5);
+  const [editingCodeProd, setEditingCodeProd] = useState(null);
+  const [codeDraft, setCodeDraft] = useState('');
+
+  const productCodePrefixes = settings?.productCodePrefixes || {};
 
   const uniqueProducts = useMemo(() => {
     const set = new Set(inventory.map(i => (i.produit || '').trim()).filter(Boolean));
@@ -375,12 +381,64 @@ export function InventoryTab({
             <div key={productName} className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
               {/* Left: Product Variants Table (Desktop) + Cards (Mobile) */}
               <div className="xl:col-span-9 bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-                <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-black text-sm tracking-wide uppercase">{productName}</span>
                     <span className="text-[11px] bg-white/15 px-2 py-0.5 rounded-full font-semibold">
                       {items.length} variante{items.length > 1 ? 's' : ''}
                     </span>
+
+                    {/* Per-product Order Code Prefix (e.g. ASI1 -> ASI2, ASI3...) */}
+                    {editingCodeProd === productName ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          onSaveProductCode?.(productName, codeDraft);
+                          setEditingCodeProd(null);
+                        }}
+                        className="flex items-center gap-1"
+                      >
+                        <input
+                          type="text"
+                          autoFocus
+                          placeholder="Ex: ASI1"
+                          value={codeDraft}
+                          onChange={(e) => setCodeDraft(e.target.value.toUpperCase())}
+                          className="w-24 px-2 py-0.5 rounded-md bg-white text-slate-900 font-mono font-bold text-[11px] uppercase focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="px-2 py-0.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-white text-[10px] font-bold cursor-pointer"
+                        >
+                          OK
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCodeProd(null)}
+                          className="px-1.5 py-0.5 rounded-md bg-white/15 hover:bg-white/25 text-white text-[10px] cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCodeProd(productName);
+                          setCodeDraft(productCodePrefixes[productName] || '');
+                        }}
+                        title="Définir le préfixe de code commande pour ce produit (ex: ASI1 ➜ ASI2, ASI3...)"
+                        className={`text-[11px] px-2.5 py-0.5 rounded-full font-mono font-bold transition-colors cursor-pointer ${
+                          productCodePrefixes[productName]
+                            ? 'bg-amber-400 text-slate-900 hover:bg-amber-300'
+                            : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                        }`}
+                      >
+                        {productCodePrefixes[productName]
+                          ? `🏷️ Code: ${productCodePrefixes[productName]}`
+                          : '🏷️ + Code (ex: ASI1)'}
+                      </button>
+                    )}
                   </div>
                   <span className="text-xs font-bold text-amber-300">
                     Restant: {summary.restQty} • Sortie: {summary.sortieQty}

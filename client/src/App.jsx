@@ -421,6 +421,19 @@ export function App() {
     }
   };
 
+  const handleSaveProductCode = async (productName, codeSpec) => {
+    const cleanName = String(productName || '').trim();
+    if (!cleanName) return;
+    const nextPrefixes = { ...(settings.productCodePrefixes || {}) };
+    const cleanCode = String(codeSpec || '').trim().toUpperCase();
+    if (cleanCode) {
+      nextPrefixes[cleanName] = cleanCode;
+    } else {
+      delete nextPrefixes[cleanName];
+    }
+    await handleSaveSettings({ ...settings, productCodePrefixes: nextPrefixes });
+  };
+
   const handleUpdateProduct = async (id, data) => {
     try {
       const res = await api.updateInventoryItem(id, data);
@@ -613,6 +626,8 @@ export function App() {
         {currentTab === 'inventory' && (
           <InventoryTab
             inventory={inventory}
+            settings={settings}
+            onSaveProductCode={handleSaveProductCode}
             onAddProduct={handleAddProduct}
             onUpdateProduct={handleUpdateProduct}
             onDeleteProduct={handleDeleteProduct}
@@ -690,6 +705,7 @@ export function App() {
         onClose={() => setIsProductModalOpen(false)}
         onSave={handleAddProduct}
         onSaveBatch={handleAddProductBatch}
+        onSaveProductCode={handleSaveProductCode}
         existingProducts={[...new Set(inventory.map(i => (i.produit || '').trim()).filter(Boolean))]}
       />
 

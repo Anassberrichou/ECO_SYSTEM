@@ -4,11 +4,12 @@ import { X, Boxes, Layers, Plus } from 'lucide-react';
 const DEFAULT_POINTURES = ['39', '40', '41', '42', '43', '44', '45'];
 const COMMON_COLORS = ['Rouge', 'Noir', 'Blanc', 'Safra', 'Bleu', 'Orange', 'Gris', 'Vert', 'Beige', 'Caramel'];
 
-export function NewProductModal({ isOpen, onClose, onSave, onSaveBatch, existingProducts = [] }) {
+export function NewProductModal({ isOpen, onClose, onSave, onSaveBatch, onSaveProductCode, existingProducts = [] }) {
   if (!isOpen) return null;
 
   const [mode, setMode] = useState('bulk'); // 'bulk' | 'single'
   const [produit, setProduit] = useState('');
+  const [codePrefix, setCodePrefix] = useState('');
   const [variante, setVariante] = useState('');
   const [stockInitial, setStockInitial] = useState(10);
   const [prixVente, setPrixVente] = useState('');
@@ -73,8 +74,13 @@ export function NewProductModal({ isOpen, onClose, onSave, onSaveBatch, existing
       }
     }
 
+    if (codePrefix.trim() && onSaveProductCode) {
+      onSaveProductCode(produit.trim(), codePrefix.trim());
+    }
+
     // Reset
     setProduit('');
+    setCodePrefix('');
     setVariante('');
     setStockInitial(10);
     setPrixVente('');
@@ -128,23 +134,35 @@ export function NewProductModal({ isOpen, onClose, onSave, onSaveBatch, existing
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
-          {/* Produit */}
-          <div>
-            <label className="block font-bold text-slate-700 mb-1">Nom du Produit *</label>
-            <input
-              type="text"
-              required
-              list="existing-inv-products"
-              placeholder="Ex: ASICS, GEL, RMAX, XGUIN..."
-              value={produit}
-              onChange={(e) => setProduit(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500/20 font-bold"
-            />
-            {existingProducts.length > 0 && (
-              <datalist id="existing-inv-products">
-                {existingProducts.map(p => <option key={p} value={p} />)}
-              </datalist>
-            )}
+          {/* Produit & Code Commande */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Nom du Produit *</label>
+              <input
+                type="text"
+                required
+                list="existing-inv-products"
+                placeholder="Ex: ASICS, GEL, RMAX..."
+                value={produit}
+                onChange={(e) => setProduit(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500/20 font-bold"
+              />
+              {existingProducts.length > 0 && (
+                <datalist id="existing-inv-products">
+                  {existingProducts.map(p => <option key={p} value={p} />)}
+                </datalist>
+              )}
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Code Commande (ex: ASI1)</label>
+              <input
+                type="text"
+                placeholder="Ex: ASI1 ➜ ASI2, ASI3..."
+                value={codePrefix}
+                onChange={(e) => setCodePrefix(e.target.value.toUpperCase())}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500/20 font-mono font-bold uppercase"
+              />
+            </div>
           </div>
 
           {/* Prix Vente & Cout Achat */}

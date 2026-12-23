@@ -306,7 +306,8 @@ class SupabaseDatabase {
             googleSheetWebhookUrl: s.googleSheetWebhookUrl || '',
             forcelogApiToken: s.forcelogApiToken || '',
             forcelogBaseUrl: s.forcelogBaseUrl || 'https://api.forcelog.ma/customer',
-            defaultTransporteur: s.defaultTransporteur || 'maberr'
+            defaultTransporteur: s.defaultTransporteur || 'maberr',
+            productCodePrefixes: s.productCodePrefixes || {}
           }
         },
         create: {
@@ -327,7 +328,8 @@ class SupabaseDatabase {
             googleSheetWebhookUrl: s.googleSheetWebhookUrl || '',
             forcelogApiToken: s.forcelogApiToken || '',
             forcelogBaseUrl: s.forcelogBaseUrl || 'https://api.forcelog.ma/customer',
-            defaultTransporteur: s.defaultTransporteur || 'maberr'
+            defaultTransporteur: s.defaultTransporteur || 'maberr',
+            productCodePrefixes: s.productCodePrefixes || {}
           }
         }
       })
@@ -515,7 +517,7 @@ class SupabaseDatabase {
     const order = {
       id,
       date: orderData.date || createdAt.split('T')[0],
-      codeSuivi: orderData.codeSuivi || this.generateNextCode(),
+      codeSuivi: orderData.codeSuivi || this.generateNextCode(orderData.marchandise),
       destinataire: orderData.destinataire || 'Client',
       telephone: orderData.telephone || '',
       ville: orderData.ville || '',
@@ -621,11 +623,57 @@ class SupabaseDatabase {
     return false;
   }
 
-  generateNextCode() {
+  generateNextCode(produit = '') {
+    const prefixes = this.data.settings?.productCodePrefixes || {};
+    const normProd = String(produit || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+
+    // Find matching product prefix (exact match first, then word-boundary/contains match)
+    let rawCodeSpec = '';
+    if (normProd) {
+      for (const [prodKey, val] of Object.entries(prefixes)) {
+        if (!val) continue;
+        const normKey = String(prodKey).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+        if (normKey && normProd === normKey) {
+          rawCodeSpec = String(val).trim();
+          break;
+        }
+      }
+      if (!rawCodeSpec) {
+        for (const [prodKey, val] of Object.entries(prefixes)) {
+          if (!val) continue;
+          const normKey = String(prodKey).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+          if (normKey && (normProd.includes(normKey) || normKey.includes(normProd))) {
+            rawCodeSpec = String(val).trim();
+            break;
+          }
+        }
+      }
+    }
+
+    if (rawCodeSpec) {
+      // Support "ASI" (starts at 1), "ASI1" (starts at 1), or "ASICS280" (starts at 280)
+      const specMatch = rawCodeSpec.match(/^([A-Za-z0-9_-]*?[A-Za-z_-])(\d*)$/);
+      const prefix = specMatch ? specMatch[1].toUpperCase() : rawCodeSpec.toUpperCase();
+      const startAt = specMatch && specMatch[2] ? parseInt(specMatch[2], 10) : 1;
+
+      const esc = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`^${esc}(\\d+)$`, 'i');
+      let maxNum = startAt - 1;
+      for (const o of this.data.orders) {
+        const m = String(o.codeSuivi || '').trim().match(re);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (n > maxNum && n < 999999) maxNum = n;
+        }
+      }
+      return `${prefix}${maxNum + 1}`;
+    }
+
+    // Fallback default: CMD-1001, CMD-1002...
     const codes = this.data.orders.map(o => o.codeSuivi).filter(Boolean);
     let maxNum = 1000;
     codes.forEach(c => {
-      const m = String(c).match(/(\d+)$/);
+      const m = String(c).match(/^CMD-(\d+)$/i);
       if (m) {
         const n = parseInt(m[1], 10);
         if (n > maxNum && n < 999999) maxNum = n;
