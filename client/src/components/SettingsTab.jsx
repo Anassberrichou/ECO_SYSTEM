@@ -31,8 +31,9 @@ import {
   connectWhatsApp,
   disconnectWhatsApp
 } from '../api';
+import { HistoricalImportSection } from './HistoricalImportSection';
 
-export function SettingsTab({ settings, onSaveSettings, onShowToast }) {
+export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImported }) {
   const [activeSubTab, setActiveSubTab] = useState('integrations'); // 'integrations' | 'maberr' | 'logs'
   const [formData, setFormData] = useState(settings || {});
   const [testingMaberr, setTestingMaberr] = useState(false);
@@ -359,7 +360,24 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast }) {
           <Code className="w-3.5 h-3.5" />
           <span>Journal des Webhooks (Logs)</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('import')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeSubTab === 'import'
+              ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/30'
+              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+          }`}
+        >
+          <FileText className="w-3.5 h-3.5" />
+          <span>Import Google Sheet</span>
+        </button>
       </div>
+
+      {activeSubTab === 'import' && (
+        <HistoricalImportSection onShowToast={onShowToast} onImportSuccess={onDataImported} />
+      )}
 
       {/* SUB-TAB 1: YOUCAN & SHOPIFY INTEGRATIONS */}
       {activeSubTab === 'integrations' && (

@@ -167,7 +167,7 @@ class ForcelogService {
     if (!String(settings.forcelogApiToken || '').trim()) return results;
 
     for (const order of orders) {
-      if (!order.codeSuivi || !order.maberrSent) continue;
+      if (!order.codeSuivi || !order.maberrSent || order.importedFromSheet) continue;
 
       const current = String(order.statut || '');
       const label = String(order.statutLabel || '');

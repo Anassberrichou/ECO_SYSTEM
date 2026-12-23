@@ -33,6 +33,7 @@ export function CrmTab({ orders = [], onOpenWhatsApp }) {
   const [customEnd, setCustomEnd] = useState('');
   const [historyClient, setHistoryClient] = useState(null);
   const [sortBy, setSortBy] = useState('orders');
+  const [segment, setSegment] = useState('all');
   const [blacklist, setBlacklist] = useState([]);
   const [isBlacklistModalOpen, setIsBlacklistModalOpen] = useState(false);
 
@@ -82,144 +83,168 @@ export function CrmTab({ orders = [], onOpenWhatsApp }) {
     }
   };
 
-  // Build client profiles from orders
-  const clients = useMemo(() => {
+  // ── Helpers: phone normalization & order classification ──
+  const normPhone = (p) => {
+    let d = String(p || '').replace(/\D/g, '');
+    if (d.startsWith('00212')) d = d.slice(5);
+    else if (d.startsWith('212') && d.length >= 12) d = d.slice(3);
+    if (d.length === 9 && /^[5-7]/.test(d)) d = '0' + d;
+    return d;
+  };
+
+  const classifyOrder = (o) => {
+    const s = `${o.statut || ''} ${o.statutLabel || ''}`.toLowerCase();
+    if (s.includes('delivered') || s.includes('livré') || s.includes('livre')) return 'delivered';
+    if (s.includes('return') || s.includes('retour') || s.includes('refus')) return 'returned';
+    if (s.includes('cancel') || s.includes('annul') || String(o.confirmation || '').toLowerCase().includes('annul')) return 'canceled';
+    return 'pending';
+  };
+
+  const orderTime = (o) => {
+    const d = String(o.date || '');
+    const m = d.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);
+    const iso = m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : d.slice(0, 10);
+    const t = new Date(iso || o.createdAt).getTime();
+    return isNaN(t) ? new Date(o.createdAt || 0).getTime() : t;
+  };
+
+  const buildProfile = (base, clientOrders, blEntry) => {
+    let delivered = 0, returned = 0, canceled = 0, pending = 0, totalValue = 0, deliveredValue = 0, last = 0;
+    clientOrders.forEach(o => {
+      const k = classifyOrder(o);
+      const v = Number(o.montantCOD || o.prix) || 0;
+      totalValue += v;
+      if (k === 'delivered') { delivered++; deliveredValue += v; }
+      else if (k === 'returned') returned++;
+      else if (k === 'canceled') canceled++;
+      else pending++;
+      const t = orderTime(o);
+      if (t > last) last = t;
+    });
+    const nb = clientOrders.length;
+    const finished = delivered + returned;
+    const deliveryRate = finished > 0 ? Math.round((delivered / finished) * 100) : null;
+
+    let score, level, scoreLabel;
+    if (blEntry) {
+      score = 0; level = 'BLACKLIST'; scoreLabel = '⛔ Blacklisté';
+    } else if (delivered >= 2 && returned === 0) {
+      score = 98; level = 'VIP_SAFE'; scoreLabel = `🏆 VIP Fiable (${delivered} livrées)`;
+    } else if (finished > 0) {
+      score = Math.round(15 + (delivered / finished) * 80);
+      if (delivered === 0) { level = 'HIGH_RISK'; scoreLabel = `🚫 N'a jamais récupéré (${returned} retour${returned > 1 ? 's' : ''})`; }
+      else if (deliveryRate >= 80) { level = 'SAFE'; scoreLabel = `🟢 Fiable (${delivered}/${finished} livrées)`; }
+      else if (deliveryRate >= 50) { level = 'MEDIUM_RISK'; scoreLabel = `🟡 Moyen (${delivered}/${finished} livrées)`; }
+      else { level = 'HIGH_RISK'; scoreLabel = `⚠️ Risque élevé (${returned} retours)`; }
+    } else if (canceled >= 2) {
+      score = 40; level = 'MEDIUM_RISK'; scoreLabel = `🟡 Attention (${canceled} annulations)`;
+    } else {
+      score = 70; level = 'NEW'; scoreLabel = '🆕 Nouveau / en cours';
+    }
+
+    return {
+      ...base,
+      orders: [...clientOrders].sort((a, b) => orderTime(b) - orderTime(a)),
+      nbCommandes: nb,
+      totalValue,
+      deliveredValue,
+      deliveredCount: delivered,
+      returnedCount: returned,
+      canceledCount: canceled,
+      pendingCount: pending,
+      deliveryRate,
+      lastOrderTime: last,
+      lastOrderDate: last ? new Date(last).toISOString().slice(0, 10) : null,
+      panierMoyen: nb > 0 ? Math.round(totalValue / nb) : 0,
+      statut: nb >= 4 ? 'VIP' : nb >= 2 ? 'Régulier' : 'Nouveau',
+      scoreData: {
+        score,
+        level,
+        label: scoreLabel,
+        isBlacklisted: Boolean(blEntry),
+        motif: blEntry?.motif || '',
+        stats: { total: nb, delivered, returned, canceled }
+      }
+    };
+  };
+
+  const blacklistSet = useMemo(() => {
+    const m = {};
+    blacklist.forEach(b => { m[normPhone(b.telephone)] = b; });
+    return m;
+  }, [blacklist]);
+
+  // Group orders by client (normalized phone)
+  const clientGroups = useMemo(() => {
     const map = {};
     orders.forEach(order => {
-      const phone = order.telephone;
+      const phone = normPhone(order.telephone);
       if (!phone) return;
       if (!map[phone]) {
-        map[phone] = {
-          id: phone,
-          nom: order.destinataire || 'Inconnu',
-          telephone: phone,
-          ville: order.ville || '',
-          orders: [],
-          totalValue: 0,
-          lastOrderDate: null,
-        };
+        map[phone] = { id: phone, nom: order.destinataire || 'Inconnu', telephone: phone, ville: order.ville || '', orders: [] };
       }
       map[phone].orders.push(order);
-      map[phone].totalValue += Number(order.montantCOD || order.prix) || 0;
-      const d = order.createdAt || order.dateEnvoi || order.date;
-      if (d && (!map[phone].lastOrderDate || d > map[phone].lastOrderDate)) {
-        map[phone].lastOrderDate = d;
-      }
     });
+    return Object.values(map);
+  }, [orders]);
 
-    return Object.values(map).map(c => {
-      let delivered = 0;
-      let returned = 0;
-      let canceled = 0;
-      c.orders.forEach(o => {
-        const s = String(o.statut || '').toUpperCase();
-        const l = String(o.statutLabel || '').toLowerCase();
-        if (s.includes("DELIVERED") || l.includes("livré")) delivered++;
-        else if (s.includes("RETURN") || l.includes("retour")) returned++;
-        else if (s.includes("CANCEL") || l.includes("annul") || o.confirmation === "Annuler") canceled++;
-      });
+  const clients = useMemo(
+    () => clientGroups.map(c => buildProfile(c, c.orders, blacklistSet[c.telephone])),
+    [clientGroups, blacklistSet]
+  );
 
-      const cleanPhone = String(c.telephone).replace(/\D/g, '');
-      const normPhone = cleanPhone.startsWith('212') ? '0' + cleanPhone.slice(3) : cleanPhone;
-      const blEntry = blacklist.find(b => {
-        const bClean = String(b.telephone).replace(/\D/g, '');
-        const bNorm = bClean.startsWith('212') ? '0' + bClean.slice(3) : bClean;
-        return bNorm === normPhone;
-      });
-
-      let score = 75;
-      let level = 'NEW';
-      let scoreLabel = '🟢 Nouveau client';
-      let isBlacklisted = false;
-
-      if (blEntry) {
-        score = 0;
-        level = 'BLACKLIST';
-        scoreLabel = '⛔ Blacklisté';
-        isBlacklisted = true;
-      } else if (returned >= 2 || (returned >= 1 && c.orders.length === 1)) {
-        score = 20;
-        level = 'HIGH_RISK';
-        scoreLabel = `⚠️ Risque élevé (${returned} retour${returned > 1 ? 's' : ''})`;
-      } else if (delivered >= 2 && returned === 0) {
-        score = 98;
-        level = 'VIP_SAFE';
-        scoreLabel = `🏆 VIP Fiable (${delivered} livrées)`;
-      } else if (delivered >= 1 && returned === 0) {
-        score = 90;
-        level = 'SAFE';
-        scoreLabel = `🟢 Fiable (${delivered} livrée)`;
-      } else if (canceled >= 2) {
-        score = 40;
-        level = 'MEDIUM_RISK';
-        scoreLabel = `🟡 Attention (${canceled} annulations)`;
-      } else {
-        score = 70;
-        level = 'NEUTRAL';
-        scoreLabel = '🟡 Client Régulier';
-      }
-
-      return {
-        ...c,
-        nbCommandes: c.orders.length,
-        deliveredCount: delivered,
-        returnedCount: returned,
-        canceledCount: canceled,
-        panierMoyen: c.orders.length > 0 ? Math.round(c.totalValue / c.orders.length) : 0,
-        statut: c.orders.length >= 4 ? 'VIP' : c.orders.length >= 2 ? 'Régulier' : 'Nouveau',
-        scoreData: {
-          score,
-          level,
-          label: scoreLabel,
-          isBlacklisted,
-          motif: blEntry?.motif || '',
-          stats: { total: c.orders.length, delivered, returned, canceled }
-        }
-      };
-    });
-  }, [orders, blacklist]);
-
-  // Date filter
+  // Date filter (recompute stats on filtered orders)
   const dateFilteredClients = useMemo(() => {
     if (dateFilter === 'all' && !exactDate && !customStart) return clients;
-    return clients.map(c => {
-      const filteredOrders = filterByDate(
-        c.orders,
-        dateFilter,
-        exactDate,
-        customStart,
-        customEnd,
-        getOrderCandidateDates
-      );
+    return clientGroups.map(c => {
+      const filteredOrders = filterByDate(c.orders, dateFilter, exactDate, customStart, customEnd, getOrderCandidateDates);
       if (filteredOrders.length === 0) return null;
-      const tv = filteredOrders.reduce((s, o) => s + (Number(o.montantCOD || o.prix) || 0), 0);
-      return {
-        ...c,
-        orders: filteredOrders,
-        nbCommandes: filteredOrders.length,
-        totalValue: tv,
-        panierMoyen: Math.round(tv / filteredOrders.length),
-      };
+      return buildProfile(c, filteredOrders, blacklistSet[c.telephone]);
     }).filter(Boolean);
-  }, [clients, dateFilter, exactDate, customStart, customEnd]);
+  }, [clients, clientGroups, blacklistSet, dateFilter, exactDate, customStart, customEnd]);
 
-  // Search + Sort
+  // Segments
+  const SEGMENTS = [
+    { id: 'all', label: 'Tous', test: () => true },
+    { id: 'repeat', label: '🔁 2+ commandes', test: c => c.nbCommandes >= 2 },
+    { id: 'loyal', label: '🏆 Fidèles (2+ livrées)', test: c => c.deliveredCount >= 2 },
+    { id: 'repeat_never', label: "🚫 2+ cmd & jamais récupéré", test: c => c.nbCommandes >= 2 && c.deliveredCount === 0 && c.returnedCount >= 1 },
+    { id: 'returned', label: "↩️ N'a pas récupéré (≥1 retour)", test: c => c.returnedCount >= 1 },
+    { id: 'delivered', label: '✅ A récupéré (≥1 livrée)', test: c => c.deliveredCount >= 1 },
+    { id: 'single', label: '1️⃣ 1 seule commande', test: c => c.nbCommandes === 1 },
+    { id: 'risk', label: '⚠️ Risque / Blacklist', test: c => c.scoreData.isBlacklisted || c.scoreData.level === 'HIGH_RISK' },
+  ];
+
+  const segmentCounts = useMemo(() => {
+    const counts = {};
+    SEGMENTS.forEach(s => { counts[s.id] = dateFilteredClients.filter(s.test).length; });
+    return counts;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateFilteredClients]);
+
+  // Search + Segment + Sort
   const filteredClients = useMemo(() => {
-    let result = dateFilteredClients;
+    const seg = SEGMENTS.find(s => s.id === segment) || SEGMENTS[0];
+    let result = dateFilteredClients.filter(seg.test);
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase();
       result = result.filter(c =>
-        c.nom.toLowerCase().includes(q) ||
-        c.telephone.includes(q) ||
-        c.ville.toLowerCase().includes(q)
+        String(c.nom).toLowerCase().includes(q) ||
+        c.telephone.includes(q.replace(/\D/g, '') || q) ||
+        String(c.ville).toLowerCase().includes(q)
       );
     }
-    if (sortBy === 'orders') result.sort((a, b) => b.nbCommandes - a.nbCommandes);
+    result = [...result];
+    if (sortBy === 'orders') result.sort((a, b) => b.nbCommandes - a.nbCommandes || b.deliveredCount - a.deliveredCount);
+    else if (sortBy === 'delivered') result.sort((a, b) => b.deliveredCount - a.deliveredCount);
+    else if (sortBy === 'returned') result.sort((a, b) => b.returnedCount - a.returnedCount);
     else if (sortBy === 'value') result.sort((a, b) => b.totalValue - a.totalValue);
     else if (sortBy === 'risk') result.sort((a, b) => a.scoreData.score - b.scoreData.score);
-    else if (sortBy === 'recent') result.sort((a, b) => (b.lastOrderDate || '').localeCompare(a.lastOrderDate || ''));
+    else if (sortBy === 'score') result.sort((a, b) => b.scoreData.score - a.scoreData.score);
+    else if (sortBy === 'recent') result.sort((a, b) => b.lastOrderTime - a.lastOrderTime);
     return result;
-  }, [dateFilteredClients, searchTerm, sortBy]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateFilteredClients, searchTerm, sortBy, segment]);
 
   // KPIs
   const totalClients = filteredClients.length;
@@ -342,10 +367,31 @@ export function CrmTab({ orders = [], onOpenWhatsApp }) {
             className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white text-slate-700 cursor-pointer"
           >
             <option value="orders">Trier: Plus de commandes</option>
+            <option value="delivered">Trier: Plus de livrées</option>
+            <option value="returned">Trier: Plus de retours</option>
+            <option value="score">Trier: Meilleur score</option>
             <option value="value">Trier: Plus grande valeur</option>
             <option value="risk">Trier: Plus risqué (Anti-fraude)</option>
             <option value="recent">Trier: Plus récent</option>
           </select>
+        </div>
+
+        {/* Segment chips */}
+        <div className="flex flex-wrap gap-2">
+          {SEGMENTS.map(s => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setSegment(s.id)}
+              className={`px-3 py-1.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                segment === s.id
+                  ? 'bg-violet-600 text-white border-violet-600 shadow-sm'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {s.label} <span className={segment === s.id ? 'text-violet-100' : 'text-slate-400'}>({segmentCounts[s.id] || 0})</span>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -359,8 +405,11 @@ export function CrmTab({ orders = [], onOpenWhatsApp }) {
                 <th className="py-3 px-4">Score Confiance</th>
                 <th className="py-3 px-4">Ville</th>
                 <th className="py-3 px-4 text-center">Commandes</th>
+                <th className="py-3 px-4 text-center">Livrées</th>
+                <th className="py-3 px-4 text-center">Retours</th>
+                <th className="py-3 px-4 text-center">Taux</th>
                 <th className="py-3 px-4">Valeur Totale</th>
-                <th className="py-3 px-4">Panier Moyen</th>
+                <th className="py-3 px-4">Dernière Cmd</th>
                 <th className="py-3 px-4">Fidélité</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
@@ -368,7 +417,7 @@ export function CrmTab({ orders = [], onOpenWhatsApp }) {
             <tbody className="divide-y divide-slate-100">
               {filteredClients.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="py-8 text-center text-slate-400">
+                  <td colSpan="10" className="py-8 text-center text-slate-400">
                     Aucun client trouvé.
                   </td>
                 </tr>
@@ -401,12 +450,32 @@ export function CrmTab({ orders = [], onOpenWhatsApp }) {
                         }`}>
                           {client.nbCommandes}
                         </span>
-                        {client.returnedCount > 0 && (
-                          <span className="text-[10px] font-bold text-rose-600 bg-rose-50 px-1 py-0.5 rounded" title={`${client.returnedCount} retour(s)`}>
-                            ↩{client.returnedCount}
-                          </span>
-                        )}
                       </div>
+                    </td>
+
+                    {/* Livrées */}
+                    <td className="py-3 px-4 text-center">
+                      <span className={`font-mono font-bold px-2 py-1 rounded-lg ${client.deliveredCount > 0 ? 'bg-emerald-50 text-emerald-700' : 'text-slate-300'}`}>
+                        {client.deliveredCount}
+                      </span>
+                    </td>
+
+                    {/* Retours */}
+                    <td className="py-3 px-4 text-center">
+                      <span className={`font-mono font-bold px-2 py-1 rounded-lg ${client.returnedCount > 0 ? 'bg-rose-50 text-rose-700' : 'text-slate-300'}`}>
+                        {client.returnedCount}
+                      </span>
+                    </td>
+
+                    {/* Taux de livraison */}
+                    <td className="py-3 px-4 text-center">
+                      {client.deliveryRate === null ? (
+                        <span className="text-slate-300">—</span>
+                      ) : (
+                        <span className={`font-bold ${client.deliveryRate >= 80 ? 'text-emerald-600' : client.deliveryRate >= 50 ? 'text-amber-600' : 'text-rose-600'}`}>
+                          {client.deliveryRate}%
+                        </span>
+                      )}
                     </td>
 
                     {/* Valeur Totale */}
@@ -414,9 +483,9 @@ export function CrmTab({ orders = [], onOpenWhatsApp }) {
                       {client.totalValue.toLocaleString()} <span className="text-xs font-normal text-slate-500">DH</span>
                     </td>
 
-                    {/* Panier Moyen */}
-                    <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
-                      {client.panierMoyen} DH
+                    {/* Dernière commande */}
+                    <td className="py-3 px-4 text-slate-600 whitespace-nowrap font-mono text-[11px]">
+                      {client.lastOrderDate ? client.lastOrderDate.split('-').reverse().join('/') : '—'}
                     </td>
 
                     {/* Fidélité Badge */}
@@ -503,8 +572,9 @@ export function CrmTab({ orders = [], onOpenWhatsApp }) {
 
             <div className="space-y-2 max-h-72 overflow-y-auto pr-2">
               {historyClient.orders.map((order, idx) => {
-                const isDelivered = order.statut?.includes('DELIVERED') || order.statutLabel?.includes('Livré');
-                const isReturned = order.statut?.includes('RETURNED') || order.statutLabel?.includes('Retourné');
+                const kind = classifyOrder(order);
+                const isDelivered = kind === 'delivered';
+                const isReturned = kind === 'returned';
                 return (
                   <div key={idx} className={`p-3 rounded-xl border text-xs ${
                     isDelivered ? 'bg-emerald-50/40 border-emerald-200'

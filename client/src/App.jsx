@@ -646,6 +646,7 @@ export function App() {
             settings={settings}
             onSaveSettings={handleSaveSettings}
             onShowToast={showToast}
+            onDataImported={loadAllData}
           />
         )}
         </div>

@@ -685,6 +685,7 @@ class SupabaseDatabase {
       let vendu = 0;
 
       for (const o of orders) {
+        if (o.importedFromSheet) continue; // historique: ne touche pas au stock actuel
         const oProd = (o.marchandise || '').toLowerCase().trim();
         const oVar = (o.variante || '').toLowerCase().trim();
         if (oProd === prodLower && (!varLower || oVar.includes(varLower))) {
@@ -1222,6 +1223,86 @@ class SupabaseDatabase {
     return { added };
   }
 
+  async importHistoricalOrdersBatch(orders) {
+    const existingIds = new Set(this.data.orders.map(o => o.id));
+    const existingKeys = new Set(this.data.orders.map(o => `${o.codeSuivi}|${String(o.telephone || '').replace(/\D/g, '')}`));
+    const toAdd = [];
+    let skipped = 0;
+    for (const o of orders || []) {
+      const key = `${o.codeSuivi}|${String(o.telephone || '').replace(/\D/g, '')}`;
+      if (existingIds.has(o.id) || existingKeys.has(key)) { skipped++; continue; }
+      existingIds.add(o.id);
+      existingKeys.add(key);
+      toAdd.push({
+        id: o.id,
+        date: o.date,
+        codeSuivi: o.codeSuivi,
+        destinataire: o.destinataire || 'Client',
+        telephone: o.telephone || '',
+        ville: o.ville || '',
+        adresse: o.adresse || '',
+        marchandise: o.marchandise || '',
+        variante: o.variante || '',
+        quantite: Number(o.quantite) || 1,
+        prix: Number(o.prix) || 0,
+        commentaire: o.commentaire || '',
+        confirmation: o.confirmation || 'Valider',
+        transporteur: o.transporteur || 'maberr',
+        statut: o.statut || 'En attente',
+        statutLabel: o.statutLabel || o.statut || 'En attente',
+        interditOuvrir: false,
+        echange: false,
+        interditEssaie: false,
+        maberrSent: Boolean(o.maberrSent),
+        lastSync: null,
+        trackingHistory: [],
+        importedFromSheet: true,
+        createdAt: o.createdAt || new Date().toISOString()
+      });
+    }
+
+    // Persist in chunks (fast bulk insert)
+    const CHUNK = 200;
+    for (let i = 0; i < toAdd.length; i += CHUNK) {
+      const chunk = toAdd.slice(i, i + CHUNK);
+      await this._queryWithRetry('importHistoricalOrders', () =>
+        this.prisma.order.createMany({
+          data: chunk.map(o => ({
+            id: o.id,
+            storeId: STORE_ID,
+            date: o.date,
+            codeSuivi: o.codeSuivi,
+            destinataire: o.destinataire,
+            telephone: o.telephone,
+            ville: o.ville,
+            adresse: o.adresse,
+            marchandise: o.marchandise,
+            variante: o.variante,
+            quantite: o.quantite,
+            prix: o.prix,
+            commentaire: o.commentaire,
+            confirmation: o.confirmation,
+            transporteur: o.transporteur,
+            statut: o.statut,
+            statutLabel: o.statutLabel,
+            interditOuvrir: false,
+            echange: false,
+            interditEssaie: false,
+            maberrSent: o.maberrSent,
+            trackingHistory: [],
+            importedFromSheet: true,
+            createdAt: new Date(o.createdAt)
+          })),
+          skipDuplicates: true
+        })
+      );
+    }
+
+    this.data.orders.push(...toAdd);
+    this.data.orders.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    return { added: toAdd.length, skipped };
+  }
+
   importLeadsBatch(leads) {
     let added = 0;
     for (const l of leads || []) {
@@ -1252,14 +1333,14 @@ class SupabaseDatabase {
     const totalLeads = leads.length;
     const confirmedLeads = leads.filter(l => (l.confirmation || '').toLowerCase().includes('valid')).length;
     const totalOrders = orders.length;
-    const deliveredOrders = orders.filter(o => (o.statut || '').toLowerCase().includes('livr'));
-    const returnedOrders = orders.filter(o => {
-      const st = (o.statut || '').toLowerCase();
-      return st.includes('retour') || st.includes('refus') || st.includes('annul');
-    });
+    const stOf = (o) => `${o.statut || ''} ${o.statutLabel || ''}`.toLowerCase();
+    const isDelivered = (st) => st.includes('livr') || st.includes('delivered');
+    const isReturned = (st) => st.includes('retour') || st.includes('returned') || st.includes('refus') || st.includes('annul') || st.includes('cancel');
+    const deliveredOrders = orders.filter(o => isDelivered(stOf(o)));
+    const returnedOrders = orders.filter(o => !isDelivered(stOf(o)) && isReturned(stOf(o)));
     const inTransitOrders = orders.filter(o => {
-      const st = (o.statut || '').toLowerCase();
-      return !st.includes('livr') && !st.includes('retour') && !st.includes('refus') && !st.includes('annul');
+      const st = stOf(o);
+      return !isDelivered(st) && !isReturned(st);
     });
     const revenueDelivered = deliveredOrders.reduce((s, o) => s + (Number(o.prix) || 0), 0);
     const confirmationRate = totalLeads > 0 ? Math.round((confirmedLeads / totalLeads) * 100) : 0;

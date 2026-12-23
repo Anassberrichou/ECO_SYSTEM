@@ -112,8 +112,11 @@ function normalizeMaberrStatus(statusStr) {
     return 'NOANSWER';
   }
 
+  // "Reçu par client" (Maberr) = colis retourné et reçu par le vendeur
+  if (/re[çc]u par client/i.test(str)) return 'RETURNED';
+
   // Livré
-  if (str.includes('Livré') || str.includes('Livre') || str.includes('Reçu par client')) return 'DELIVERED';
+  if (str.includes('Livré') || str.includes('Livre')) return 'DELIVERED';
 
   // Reporté
   if (str.includes('Reporté') || str.includes('reporté') || str.includes('Reporte')) return 'POSTPONED';

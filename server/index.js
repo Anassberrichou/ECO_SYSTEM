@@ -1007,6 +1007,16 @@ app.post('/api/import/google-sheet-url', async (req, res) => {
   }
 });
 
+app.post('/api/import/historical-orders', async (req, res) => {
+  try {
+    const { sheetUrl, csvText } = req.body || {};
+    const result = await importerService.importHistoricalOrders({ sheetUrl, csvText });
+    res.status(result.success ? 200 : 400).json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 app.post('/api/import/json', (req, res) => {
   try {
     const result = importerService.importFromJSON(req.body);

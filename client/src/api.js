@@ -344,6 +344,15 @@ export async function importGoogleSheetUrl(sheetUrl) {
 }
 
 // ─── E-COMMERCE WEBHOOKS (YOUCAN & SHOPIFY) ───────────────────
+export async function importHistoricalOrders({ sheetUrl, csvText }) {
+  const res = await authFetch(`${API_BASE}/import/historical-orders`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sheetUrl, csvText }),
+  });
+  return res.json();
+}
+
 export async function fetchWebhookLogs() {
   const res = await authFetch(`${API_BASE}/webhooks/logs`);
   return res.json();

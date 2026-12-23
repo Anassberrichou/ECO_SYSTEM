@@ -1,6 +1,7 @@
 const axios = require('axios');
 const db = require('../db');
 const maberrService = require('./maberrService');
+const { formatStatus } = require('../constants');
 
 /**
  * Robust CSV parser that handles quotes, escaped quotes, commas and newlines
@@ -62,7 +63,204 @@ function extractSheetId(url) {
   return null;
 }
 
+// ─── Helpers for historical orders import ─────────────────────────────
+function normHeader(h) {
+  return String(h || '')
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+const HEADER_ALIASES = {
+  date: ['date', 'datecommande', 'dateenvoi', 'jour'],
+  codeSuivi: ['codesuivi', 'code', 'tracking', 'codecolis', 'ref', 'reference', 'numcommande', 'ordernum'],
+  destinataire: ['destinataire', 'client', 'nom', 'nomclient', 'name', 'receiver', 'nomcomplet'],
+  telephone: ['telephone', 'tel', 'phone', 'numero', 'num', 'gsm', 'mobile'],
+  marchandise: ['marchandise', 'produit', 'product', 'article', 'o'],
+  quantite: ['quantite', 'qte', 'qty', 'quantity'],
+  prix: ['prixdh', 'prix', 'price', 'montant', 'cod', 'total'],
+  ville: ['ville', 'city'],
+  adresse: ['adresse', 'address', 'quartier'],
+  commentaire: ['commentairenote', 'commentaire', 'note', 'comment', 'remarque'],
+  variante: ['variante', 'variant', 'taille', 'pointure', 'couleur'],
+  confirmation: ['confirmation', 'confirm', 'etatconfirmation'],
+  statut: ['statutlivraison', 'statut', 'status', 'etat', 'livraison']
+};
+
+// Default column order of the user's Google Sheet (A..M)
+const DEFAULT_COLS = {
+  date: 0, codeSuivi: 1, destinataire: 2, telephone: 3, marchandise: 4, quantite: 5,
+  prix: 6, ville: 7, adresse: 8, commentaire: 9, variante: 10, confirmation: 11, statut: 12
+};
+
+function detectColumns(headerRow) {
+  const normalized = headerRow.map(normHeader);
+  const cols = {};
+  const used = new Set();
+  for (const [field, aliases] of Object.entries(HEADER_ALIASES)) {
+    // exact match first, then startsWith
+    let idx = normalized.findIndex((h, i) => !used.has(i) && aliases.includes(h));
+    if (idx === -1) {
+      idx = normalized.findIndex((h, i) => !used.has(i) && h.length > 2 && aliases.some(a => a.length > 2 && h.startsWith(a)));
+    }
+    if (idx !== -1) { cols[field] = idx; used.add(idx); }
+  }
+  const matched = Object.keys(cols).length;
+  // Not enough recognized headers -> fall back to default layout
+  if (matched < 4) return { cols: { ...DEFAULT_COLS }, hasHeader: false };
+  for (const [field, idx] of Object.entries(DEFAULT_COLS)) {
+    if (cols[field] === undefined && !used.has(idx)) { cols[field] = idx; used.add(idx); }
+  }
+  return { cols, hasHeader: true };
+}
+
+function parseSheetDate(val) {
+  const str = String(val || '').trim();
+  if (!str) return null;
+  let m = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = str.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+  if (m) {
+    let year = m[3].length === 2 ? '20' + m[3] : m[3];
+    let day = Number(m[1]);
+    let month = Number(m[2]);
+    if (month > 12 && day <= 12) { const t = day; day = month; month = t; }
+    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+  const d = new Date(str);
+  if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  return null;
+}
+
+function normalizePhone(val) {
+  let digits = String(val || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00212')) digits = digits.slice(5);
+  else if (digits.startsWith('212') && digits.length >= 12) digits = digits.slice(3);
+  if (digits.length === 9 && /^[5-7]/.test(digits)) digits = '0' + digits;
+  return digits;
+}
+
+function parseNumber(val) {
+  const n = Number(String(val || '').replace(/[^\d.,-]/g, '').replace(',', '.'));
+  return isNaN(n) ? 0 : n;
+}
+
 class ImporterService {
+  /**
+   * Download CSV of a specific tab (gid) or first tab of a Google Sheet
+   */
+  async fetchSheetByUrl(sheetUrl) {
+    const sheetId = extractSheetId(sheetUrl);
+    if (!sheetId) throw new Error("Lien Google Sheet invalide. Collez l'URL complète (https://docs.google.com/spreadsheets/d/.../edit)");
+    const gidMatch = String(sheetUrl).match(/[#&?]gid=(\d+)/);
+    const gid = gidMatch ? gidMatch[1] : '0';
+    const url = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}`;
+    try {
+      const response = await axios.get(url, { timeout: 30000, responseType: 'text', maxRedirects: 5 });
+      const data = String(response.data || '');
+      if (data.includes('<!DOCTYPE html') || data.includes('<html')) {
+        throw new Error('PRIVATE');
+      }
+      return data;
+    } catch (err) {
+      if (err.message === 'PRIVATE' || (err.response && [401, 403, 404].includes(err.response.status))) {
+        throw new Error("Impossible de lire le Sheet. Cliquez sur Partager ➜ 'Tous les utilisateurs disposant du lien' (Lecteur), puis réessayez.");
+      }
+      throw new Error('Erreur de téléchargement du Sheet: ' + err.message);
+    }
+  }
+
+  /**
+   * Parse historical orders rows (CSV text) into order objects
+   */
+  parseHistoricalOrders(csvText) {
+    const rows = parseCSV(String(csvText || '').replace(/^\uFEFF/, ''));
+    if (rows.length === 0) return { orders: [], invalid: 0 };
+
+    // Find header row within first 5 rows
+    let headerIdx = -1;
+    let detection = { cols: { ...DEFAULT_COLS }, hasHeader: false };
+    for (let i = 0; i < Math.min(5, rows.length); i++) {
+      const d = detectColumns(rows[i]);
+      if (d.hasHeader) { headerIdx = i; detection = d; break; }
+    }
+    const { cols } = detection;
+    const get = (row, field) => (cols[field] !== undefined ? String(row[cols[field]] || '').trim() : '');
+
+    const orders = [];
+    let invalid = 0;
+    const seen = new Set();
+
+    rows.slice(headerIdx + 1).forEach((row, i) => {
+      const destinataire = get(row, 'destinataire');
+      const telephone = normalizePhone(get(row, 'telephone'));
+      if (!destinataire && !telephone) return; // empty row
+      if (!telephone || telephone.length < 9) { invalid++; return; }
+
+      const date = parseSheetDate(get(row, 'date')) || new Date().toISOString().slice(0, 10);
+      const codeSuivi = get(row, 'codeSuivi');
+      const rawStatut = get(row, 'statut');
+      const confirmationRaw = get(row, 'confirmation');
+      const confirmation = confirmationRaw || 'Valider';
+
+      let statutSource = rawStatut;
+      if (!statutSource && /annul/i.test(confirmation)) statutSource = 'Annulé';
+      const fmt = statutSource ? formatStatus(statutSource) : { code: 'En attente', label: 'En attente' };
+
+      // Dedupe exact duplicate rows (same code + phone)
+      const key = `${codeSuivi}|${telephone}|${date}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+
+      const safeCode = codeSuivi ? codeSuivi.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+      orders.push({
+        id: safeCode ? `ord_hist_${safeCode}_${telephone}` : `ord_hist_${date.replace(/-/g, '')}_${telephone}_${i}`,
+        date,
+        codeSuivi: codeSuivi || `HIST-${date.replace(/-/g, '')}-${i + 1}`,
+        destinataire: destinataire || 'Client',
+        telephone,
+        marchandise: get(row, 'marchandise'),
+        variante: get(row, 'variante'),
+        quantite: parseNumber(get(row, 'quantite')) || 1,
+        prix: parseNumber(get(row, 'prix')),
+        ville: get(row, 'ville'),
+        adresse: get(row, 'adresse'),
+        commentaire: get(row, 'commentaire'),
+        confirmation,
+        statut: fmt.code,
+        statutLabel: fmt.label,
+        maberrSent: Boolean(codeSuivi),
+        importedFromSheet: true,
+        createdAt: new Date(`${date}T12:00:00.000Z`).toISOString()
+      });
+    });
+
+    return { orders, invalid };
+  }
+
+  /**
+   * Import historical orders (from Google Sheet URL or raw CSV text) into Commandes
+   */
+  async importHistoricalOrders({ sheetUrl, csvText }) {
+    let csv = csvText;
+    if (!csv) {
+      if (!sheetUrl) return { success: false, message: 'Lien Google Sheet ou fichier CSV manquant.' };
+      csv = await this.fetchSheetByUrl(sheetUrl);
+    }
+    const { orders, invalid } = this.parseHistoricalOrders(csv);
+    if (orders.length === 0) {
+      return { success: false, message: 'Aucune commande valide trouvée dans le Sheet (vérifiez les colonnes Destinataire / Téléphone).' };
+    }
+    const res = await db.importHistoricalOrdersBatch(orders);
+    const clients = new Set(orders.map(o => o.telephone)).size;
+    db.logAction('SHEET_ORDERS_IMPORTED', `Import historique: ${res.added} commandes ajoutées (${res.skipped} déjà existantes), ${clients} clients.`);
+    return {
+      success: true,
+      results: { total: orders.length, added: res.added, skipped: res.skipped, invalid, clients }
+    };
+  }
+
   /**
    * Fetch a sheet as CSV from Google Sheets public export URL
    */
