@@ -29,6 +29,7 @@ import { filterByDate, getLeadCandidateDates, formatDateFR, parseDateOrCreatedAt
 
 export function LeadsTab({
   leads,
+  orders = [],
   inventory = [],
   cities = [],
   team = [],
@@ -49,18 +50,47 @@ export function LeadsTab({
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
 
-  // Live stock vendable calculation helper
+  // Normalize phone for return alert lookup
+  const normPhone = (p) => {
+    let d = String(p || '').replace(/\D/g, '');
+    if (d.startsWith('00212')) d = d.slice(5);
+    else if (d.startsWith('212') && d.length >= 12) d = d.slice(3);
+    if (d.length === 9 && /^[5-7]/.test(d)) d = '0' + d;
+    return d;
+  };
+
+  // Map of phone -> previous returned/refused orders (Alerte Retour)
+  const returnsByPhone = useMemo(() => {
+    const map = {};
+    for (const o of orders || []) {
+      const st = `${o.statut || ''} ${o.statutLabel || ''}`.toLowerCase();
+      if (st.includes('return') || st.includes('retour') || st.includes('refus') || st.includes('reçu par client')) {
+        const p = normPhone(o.telephone);
+        if (!p) continue;
+        if (!map[p]) map[p] = [];
+        map[p].push(o);
+      }
+    }
+    return map;
+  }, [orders]);
+
+  // Live stock vendable calculation helper (normalized matching)
   const getStockInfo = (produit, variante) => {
     if (!inventory || inventory.length === 0) return null;
-    const cleanP = String(produit || '').trim().toLowerCase();
-    const cleanV = String(variante || '').trim().toLowerCase();
+    const normT = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    const normV = (s) => normT(s).replace(/[^a-z0-9]/g, '');
+    const cleanP = normT(produit);
+    const cleanV = normV(variante);
     const item = inventory.find(i => {
-      const pMatch = String(i.produit || '').trim().toLowerCase() === cleanP || cleanP.includes(String(i.produit || '').trim().toLowerCase());
-      const vMatch = !cleanV || !i.variante || String(i.variante || '').toLowerCase().includes(cleanV) || cleanV.includes(String(i.variante || '').toLowerCase());
+      const ip = normT(i.produit);
+      if (!ip || !cleanP) return false;
+      const pMatch = ip === cleanP || cleanP.includes(ip) || ip.includes(cleanP);
+      const iv = normV(i.variante);
+      const vMatch = !cleanV || !iv || iv === cleanV || cleanV.includes(iv) || iv.includes(cleanV);
       return pMatch && vMatch;
     });
     if (!item) return null;
-    return item.stockVendable !== undefined ? item.stockVendable : (item.stockDisponible !== undefined ? item.stockDisponible : item.stockRestant);
+    return item.stockDisponible !== undefined ? item.stockDisponible : (item.stockVendable !== undefined ? item.stockVendable : item.stockRestant);
   };
 
   // Filter logic (hide validated/converted leads — they live in Commandes)
@@ -411,15 +441,38 @@ export function LeadsTab({
                 >
                   {lead.nom || 'Sans nom'}
                 </button>
+                {(() => {
+                  const rets = returnsByPhone[normPhone(lead.telephone)];
+                  if (!rets || rets.length === 0) return null;
+                  const last = rets[0];
+                  return (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
+                      ↩️ Déjà en retour ({rets.length}x){last?.marchandise ? ` • ${last.marchandise}` : ''}
+                    </span>
+                  );
+                })()}
                 <p className="text-xs text-slate-600 font-medium">{lead.telephone}</p>
                 <p className="text-xs text-slate-700">
                   <span className="font-semibold">{lead.ville || '—'}</span>
                   {lead.adresse ? <span className="text-slate-500"> — {lead.adresse}</span> : null}
                 </p>
-                <p className="text-xs font-semibold text-slate-800">
-                  {lead.produit || 'Produit non défini'}
-                  {lead.variante ? <span className="font-normal text-slate-500"> • {lead.variante}</span> : null}
-                  <span className="font-normal text-slate-500"> • x{lead.quantite || 1}</span>
+                <p className="text-xs font-semibold text-slate-800 flex flex-wrap items-center gap-1.5">
+                  <span>
+                    {lead.produit || 'Produit non défini'}
+                    {lead.variante ? <span className="font-normal text-slate-500"> • {lead.variante}</span> : null}
+                    <span className="font-normal text-slate-500"> • x{lead.quantite || 1}</span>
+                  </span>
+                  {(() => {
+                    const st = getStockInfo(lead.produit, lead.variante);
+                    if (st === null) return null;
+                    return (
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                        st <= 0 ? 'bg-rose-100 text-rose-700' : st <= 5 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'
+                      }`}>
+                        {st <= 0 ? `🔴 Dispo: ${st}` : st <= 5 ? `🟡 Dispo: ${st}` : `🟢 Dispo: ${st}`}
+                      </span>
+                    );
+                  })()}
                 </p>
                 {lead.commentaire && (
                   <p className="text-[11px] text-amber-700 font-medium">💬 {lead.commentaire}</p>
@@ -532,6 +585,19 @@ export function LeadsTab({
                               ⚠️ Doublon 48h
                             </span>
                           )}
+                          {(() => {
+                            const rets = returnsByPhone[normPhone(lead.telephone)];
+                            if (!rets || rets.length === 0) return null;
+                            const last = rets[0];
+                            return (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[9px] font-black text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded shadow-2xs cursor-help"
+                                title={`Client déjà en retour (${rets.length}x) — dernier: ${last?.date || ''} (${last?.marchandise || ''} ${last?.variante || ''})`}
+                              >
+                                ↩️ Retour ({rets.length}x)
+                              </span>
+                            );
+                          })()}
                         </div>
                       </td>
 

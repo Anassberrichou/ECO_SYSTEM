@@ -233,6 +233,15 @@ export async function createInventoryItem(item) {
   return res.json();
 }
 
+export async function createInventoryBatch(items) {
+  const res = await authFetch(`${API_BASE}/inventory/batch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items }),
+  });
+  return res.json();
+}
+
 export async function updateInventoryItem(id, data) {
   const res = await authFetch(`${API_BASE}/inventory/${id}`, {
     method: 'PUT',

@@ -799,6 +799,17 @@ app.post('/api/inventory', (req, res) => {
   }
 });
 
+app.post('/api/inventory/batch', (req, res) => {
+  try {
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (items.length === 0) return res.status(400).json({ success: false, message: 'Aucun article fourni' });
+    const created = items.map(it => db.addInventoryItem(it));
+    res.status(201).json({ success: true, count: created.length, data: created });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 app.put('/api/inventory/:id', (req, res) => {
   const item = db.updateInventoryItem(req.params.id, req.body);
   if (!item) return res.status(404).json({ success: false, message: "Produit introuvable" });

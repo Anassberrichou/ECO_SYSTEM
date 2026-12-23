@@ -678,58 +678,166 @@ class SupabaseDatabase {
 
   getInventoryWithCalculations() {
     const orders = this.data.orders;
+    const leads = this.data.leads;
+
+    const normText = (s) =>
+      String(s || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+
+    const normVar = (s) => normText(s).replace(/[^a-z0-9]/g, '');
+
+    const matchesProduct = (orderProd, invProd) => {
+      const op = normText(orderProd);
+      const ip = normText(invProd);
+      if (!op || !ip) return false;
+      if (op === ip) return true;
+      // Word-boundary match (e.g. "asics kayano" matches "asics")
+      const esc = ip.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`(^|\\s|\\-|\\/)${esc}($|\\s|\\-|\\/)`).test(op);
+    };
+
+    const getMatchedQty = (rawVar, invVar, rawQty) => {
+      const qty = Math.max(1, Number(rawQty) || 1);
+      const iv = normVar(invVar);
+      if (!iv) return qty;
+      const rv = String(rawVar || '').trim();
+      if (!rv) return 0;
+
+      // Split multi-variant strings like "Rouge/41, Noir/41" or "Rouge/41\nNoir/41"
+      const tokens = rv.split(/[,;\n+]+/).map(t => normVar(t)).filter(Boolean);
+      if (tokens.length > 1) {
+        const hits = tokens.filter(t => t === iv || t.includes(iv) || iv.includes(t)).length;
+        return hits;
+      }
+
+      const single = tokens[0] || normVar(rv);
+      if (single === iv || single.includes(iv)) {
+        return qty;
+      }
+      return 0;
+    };
+
     return this.data.inventory.map(item => {
-      const prodLower = (item.produit || '').toLowerCase().trim();
-      const varLower = (item.variante || '').toLowerCase().trim();
       let commandeSortie = 0;
       let vendu = 0;
+      let leadsReserve = 0;
 
       for (const o of orders) {
-        if (o.importedFromSheet) continue; // historique: ne touche pas au stock actuel
-        const oProd = (o.marchandise || '').toLowerCase().trim();
-        const oVar = (o.variante || '').toLowerCase().trim();
-        if (oProd === prodLower && (!varLower || oVar.includes(varLower))) {
-          const qty = Number(o.quantite) || 1;
-          const st = String(o.statut || '');
-          const lbl = String(o.statutLabel || '');
+        // Historical archived orders from Sheet do NOT affect live manual stock
+        if (o.importedFromSheet) continue;
+        // Only validated orders impact stock (Annuler in Confirmation = ignored)
+        const conf = normText(o.confirmation || 'Valider');
+        if (conf.includes('annul')) continue;
 
-          if (st.includes('DELIVERED') || lbl.includes('Livré')) {
-            vendu += qty;
-          } else if (
-            SORTIE_STATUS_KEYWORDS.some(k => st.toLowerCase().includes(k.toLowerCase()) || lbl.toLowerCase().includes(k.toLowerCase())) &&
-            !st.includes('RETURNED') && !lbl.includes('Retourné') &&
-            !st.includes('CANCELED') && !lbl.includes('Annulé')
-          ) {
-            commandeSortie += qty;
-          }
+        if (!matchesProduct(o.marchandise, item.produit)) continue;
+        const matchedQty = getMatchedQty(o.variante, item.variante, o.quantite);
+        if (matchedQty <= 0) continue;
+
+        const st = String(o.statut || '').toUpperCase();
+        const lbl = normText(o.statutLabel || o.statut || '');
+
+        // Livré -> Vendu
+        if (st.includes('DELIVERED') || lbl.includes('livre')) {
+          vendu += matchedQty;
+        }
+        // Reçu par client / Retourné -> revenu physiquement au stock (ni Vendu ni Sortie)
+        else if (st.includes('RETURNED') || lbl.includes('retourne') || lbl.includes('recu par client')) {
+          // Stock restored automatically
+        }
+        // Tout autre statut (En attente, En transit, En cours, Reporté, Pas de réponse, En cours de retour, etc.) -> Commande Sortie
+        else {
+          commandeSortie += matchedQty;
+        }
+      }
+
+      // Leads en statut "Réserve" (non convertis) -> déduits du Stock Disponible uniquement
+      for (const l of leads) {
+        if (l.convertedOrderId) continue;
+        const conf = normText(l.confirmation || '');
+        if (!conf.includes('reserve')) continue;
+
+        if (!matchesProduct(l.produit, item.produit)) continue;
+        const matchedQty = getMatchedQty(l.variante, item.variante, l.quantite);
+        if (matchedQty > 0) {
+          leadsReserve += matchedQty;
         }
       }
 
       const initial = Number(item.stockInitial) || 0;
-      const stockRestant = Math.max(0, initial - commandeSortie - vendu);
+      const prixVente = Number(item.prixVente) || 0;
+      const coutAchat = Number(item.coutAchat) || 0;
+      const stockRestant = initial - commandeSortie - vendu;
+      const stockDisponible = stockRestant - leadsReserve;
+      const alerte =
+        stockRestant <= 0
+          ? '🔴 Rupture de stock'
+          : stockRestant <= 5
+          ? '🟡 À surveiller'
+          : '🟢 En stock';
+
       return {
         ...item,
+        stockInitial: initial,
+        prixVente,
+        coutAchat,
         commandeSortie,
         vendu,
+        leadsReserve,
         sortie: commandeSortie,
         stockRestant,
         stockActuel: stockRestant,
-        stockVendable: stockRestant,
-        valeurStock: stockRestant * (Number(item.prixVente) || 0)
+        stockDisponible,
+        stockVendable: stockDisponible,
+        alerte,
+        valeurStock: Math.max(0, stockRestant) * prixVente,
+        coutInitial: initial * coutAchat,
+        coutStock: Math.max(0, stockRestant) * coutAchat,
+        valeurSortie: commandeSortie * prixVente,
+        coutSortie: commandeSortie * coutAchat,
+        valeurVendu: vendu * prixVente,
+        margeUnitaire: coutAchat > 0 ? prixVente - coutAchat : 0
       };
     });
   }
 
   addInventoryItem(itemData) {
+    const produit = String(itemData.produit || 'Produit').trim();
+    const variante = String(itemData.variante || '').trim();
+    const stockInitial = Number(itemData.stockInitial) || 0;
+    const prixVente = Number(itemData.prixVente) || 0;
+    const coutAchat = Number(itemData.coutAchat) || 0;
+
+    // Prevent duplicate in memory if same produit + variante exists
+    const existingIdx = this.data.inventory.findIndex(
+      i => i.produit.toLowerCase().trim() === produit.toLowerCase() && (i.variante || '').toLowerCase().trim() === variante.toLowerCase()
+    );
+
+    if (existingIdx !== -1) {
+      const existing = this.data.inventory[existingIdx];
+      const updated = {
+        ...existing,
+        produit,
+        variante,
+        stockInitial,
+        prixVente: prixVente || existing.prixVente,
+        coutAchat: coutAchat || existing.coutAchat
+      };
+      this.data.inventory[existingIdx] = updated;
+      this._persist('addInventoryItem:upsert', () =>
+        this.prisma.inventoryItem.upsert({
+          where: { storeId_produit_variante: { storeId: STORE_ID, produit: existing.produit, variante: existing.variante } },
+          update: { stockInitial: updated.stockInitial, prixVente: updated.prixVente, coutAchat: updated.coutAchat },
+          create: { id: updated.id, storeId: STORE_ID, produit: updated.produit, variante: updated.variante, stockInitial: updated.stockInitial, prixVente: updated.prixVente, coutAchat: updated.coutAchat }
+        })
+      );
+      return updated;
+    }
+
     const id = 'inv_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
-    const item = {
-      id,
-      produit: itemData.produit || 'Produit',
-      variante: itemData.variante || '',
-      stockInitial: Number(itemData.stockInitial) || 0,
-      prixVente: Number(itemData.prixVente) || 0,
-      coutAchat: Number(itemData.coutAchat) || 0
-    };
+    const item = { id, produit, variante, stockInitial, prixVente, coutAchat };
     this.data.inventory.push(item);
     this._persist('addInventoryItem', () =>
       this.prisma.inventoryItem.upsert({

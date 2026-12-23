@@ -407,6 +407,20 @@ export function App() {
     }
   };
 
+  const handleAddProductBatch = async (items) => {
+    try {
+      const res = await api.createInventoryBatch(items);
+      if (res.success) {
+        showToast('success', `✅ ${res.count} variantes ajoutées à l'inventaire !`);
+        loadAllData();
+      } else {
+        showToast('error', res.message || 'Erreur ajout en lot');
+      }
+    } catch (e) {
+      showToast('error', 'Erreur ajout série de pointures');
+    }
+  };
+
   const handleUpdateProduct = async (id, data) => {
     try {
       const res = await api.updateInventoryItem(id, data);
@@ -556,6 +570,7 @@ export function App() {
         {currentTab === 'leads' && (
           <LeadsTab
             leads={leads}
+            orders={orders}
             inventory={inventory}
             cities={cities}
             team={team}
@@ -674,6 +689,8 @@ export function App() {
         isOpen={isProductModalOpen}
         onClose={() => setIsProductModalOpen(false)}
         onSave={handleAddProduct}
+        onSaveBatch={handleAddProductBatch}
+        existingProducts={[...new Set(inventory.map(i => (i.produit || '').trim()).filter(Boolean))]}
       />
 
       <NewAgentModal
