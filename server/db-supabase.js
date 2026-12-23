@@ -821,10 +821,11 @@ class SupabaseDatabase {
         }
       }
 
-      const initial = Number(item.stockInitial) || 0;
+      const stockBase = Number(item.stockInitial) || 0;
       const prixVente = Number(item.prixVente) || 0;
       const coutAchat = Number(item.coutAchat) || 0;
-      const stockRestant = initial - commandeSortieLive - venduLive;
+      const stockRestant = stockBase - commandeSortieLive - venduLive;
+      const stockInitialTotal = stockRestant + commandeSortie + vendu;
       const stockDisponible = stockRestant - leadsReserve;
       const alerte =
         stockRestant <= 0
@@ -835,7 +836,8 @@ class SupabaseDatabase {
 
       return {
         ...item,
-        stockInitial: initial,
+        stockBase,
+        stockInitial: stockInitialTotal,
         prixVente,
         coutAchat,
         commandeSortie,
@@ -848,7 +850,7 @@ class SupabaseDatabase {
         stockVendable: stockDisponible,
         alerte,
         valeurStock: Math.max(0, stockRestant) * prixVente,
-        coutInitial: initial * coutAchat,
+        coutInitial: stockInitialTotal * coutAchat,
         coutStock: Math.max(0, stockRestant) * coutAchat,
         valeurSortie: commandeSortie * prixVente,
         coutSortie: commandeSortie * coutAchat,

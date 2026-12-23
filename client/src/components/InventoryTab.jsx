@@ -203,7 +203,7 @@ export function InventoryTab({
     onUpdateProduct(editingItem.id, {
       produit: editingItem.produit.trim(),
       variante: (editingItem.variante || '').trim(),
-      stockInitial: Math.max(0, Number(editingItem.stockInitial) || 0),
+      stockInitial: Math.max(0, Number(editingItem.stockBase ?? editingItem.stockInitial) || 0),
       prixVente: Math.max(0, Number(editingItem.prixVente) || 0),
       coutAchat: Math.max(0, Number(editingItem.coutAchat) || 0),
     });
@@ -215,8 +215,9 @@ export function InventoryTab({
     if (!restockItem) return;
     const add = parseInt(restockQty, 10) || 0;
     if (add <= 0) return;
+    const currentBase = Number(restockItem.stockBase ?? restockItem.stockInitial) || 0;
     onUpdateProduct(restockItem.id, {
-      stockInitial: (Number(restockItem.stockInitial) || 0) + add
+      stockInitial: currentBase + add
     });
     setRestockItem(null);
     setRestockQty(5);
@@ -736,12 +737,12 @@ export function InventoryTab({
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Stock Initial</label>
+                  <label className="block font-bold text-slate-700 mb-1">Stock Entrepôt (Base)</label>
                   <input
                     type="number"
                     min="0"
-                    value={editingItem.stockInitial}
-                    onChange={(e) => setEditingItem({ ...editingItem, stockInitial: e.target.value })}
+                    value={editingItem.stockBase ?? editingItem.stockInitial}
+                    onChange={(e) => setEditingItem({ ...editingItem, stockBase: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono font-bold"
                   />
                 </div>
@@ -809,8 +810,8 @@ export function InventoryTab({
             </div>
             <form onSubmit={handleRestockSubmit} className="space-y-3 text-xs">
               <div className="p-3 bg-slate-50 rounded-xl flex justify-between">
-                <span className="text-slate-600">Stock Initial actuel :</span>
-                <span className="font-mono font-black text-slate-900">{restockItem.stockInitial}</span>
+                <span className="text-slate-600">Stock Restant actuel :</span>
+                <span className="font-mono font-black text-slate-900">{restockItem.stockRestant}</span>
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Quantité à ajouter (+)</label>

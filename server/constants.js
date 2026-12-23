@@ -35,6 +35,7 @@ const MABERR_STATUS_MAP = {
   "ASMM":                { label: "❌ Annulé (Suivi)", color: "#f02222", name: "(Annulé) – Suivi" },
   "EVSMM":               { label: "✈️ En Voyage (Suivi)", color: "#666666", name: "(En voyage) – Suivi" },
   "CLSMM":               { label: "🔄 Demande de retour", color: "#0050f0", name: "Demande de retour" },
+  "EN_COURS_RETOUR":     { label: "🚚 En cours de retour", color: "#f97316", name: "En cours de retour" },
   "ENDOMMAGER":          { label: "💥 Endommagé", color: "#ff6bf3", name: "Endommager" },
   "CONF":                { label: "✔️ Confirmé (Suivi)", color: "#58d673", name: "(Confirmé) – Suivi" },
   "SJ2PR":               { label: "📵 Suivi J2 — Pas de réponse", color: "#bfbfbf", name: "(Suivi J2 – Pas de réponse)" },
@@ -98,7 +99,7 @@ function normalizeMaberrStatus(statusStr) {
     'REFUSE', 'SENT_BY_AMANA', 'RETURN_BY_AMANA', 'ERR', 'CANCELED_BY_VENDEUR',
     'CLIENT_INTERESE', 'PROGRAMMER', 'EN_VOYAGE', 'RELENCE_NEW_CLIENT',
     'WAIT_RELANCE', 'BV', 'SMMPDR', 'SMMR', 'SMMCI', 'NESMM', 'ISMM',
-    'ASMM', 'EVSMM', 'CLSMM', 'ENDOMMAGER', 'CONF', 'SJ2PR', 'SJ3PR'
+    'ASMM', 'EVSMM', 'CLSMM', 'EN_COURS_RETOUR', 'ENDOMMAGER', 'CONF', 'SJ2PR', 'SJ3PR'
   ];
   if (exactCodes.includes(upper)) return upper;
   if (upper === 'CANCELLED') return 'CANCELED';
@@ -112,8 +113,12 @@ function normalizeMaberrStatus(statusStr) {
     return 'NOANSWER';
   }
 
-  // "Reçu par client" (Maberr) = colis retourné et reçu par le vendeur
+  // "Reçu par client" (Maberr) = colis retourné et reçu physiquement par le vendeur
   if (/re[çc]u par client/i.test(str)) return 'RETURNED';
+
+  // Demande de retour / En cours de retour / Retour & Relancer = toujours DEHORS (Sortie), PAS encore reçu!
+  if (/demande de retour/i.test(str)) return 'CLSMM';
+  if (/en cours de retour|retour\s*&\s*relancer|retour en cours/i.test(str)) return 'EN_COURS_RETOUR';
 
   // Livré
   if (str.includes('Livré') || str.includes('Livre')) return 'DELIVERED';
@@ -121,8 +126,11 @@ function normalizeMaberrStatus(statusStr) {
   // Reporté
   if (str.includes('Reporté') || str.includes('reporté') || str.includes('Reporte')) return 'POSTPONED';
 
-  // Retourné / Demande de retour
-  if (str.includes('Retourné') || str.includes('retourné') || str.includes('Retour') || str.includes('retour')) return 'RETURNED';
+  // Retourné final (sans "en cours" ni "demande")
+  if (str.includes('Retourné') || str.includes('retourné') || /^retour$/i.test(str)) return 'RETURNED';
+
+  // Expédier vers agence / Reçu par agence
+  if (/exp[ée]dier vers agence|re[çc]u par agence/i.test(str)) return 'RECEIVED';
 
   // En cours de livraison / Distribution
   if (str.includes('En cours de livraison') || str.includes('Distribution') || str.includes('DISTRIBUTION')) return 'DISTRIBUTION';
