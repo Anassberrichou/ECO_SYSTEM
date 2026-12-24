@@ -8,6 +8,7 @@ const MABERR_STATUS_MAP = {
   "DISTRIBUTION":        { label: "🚚 En cours de livraison", color: "#ac00cf", name: "En cours de livraison" },
   "IN_PROGRESS":         { label: "🔄 En action", color: "#bc00c9", name: "En action" },
   "RETURNED":            { label: "↩️ Retourné", color: "#e80042", name: "Retourné" },
+  "RECU_PAR_CLIENT":     { label: "📦 Reçu par client", color: "#b91c1c", name: "Reçu par client" },
   "DELIVERED":           { label: "✅ Livré", color: "#60ebb6", name: "Livré" },
   "POSTPONED":           { label: "📅 Reporté", color: "#eb6d00", name: "Reporté" },
   "NOANSWER":            { label: "📵 J 1 Pas de réponse SMS", color: "#a6a6a6", name: "J 1 Pas de réponse  SMS" },
@@ -94,7 +95,7 @@ function normalizeMaberrStatus(statusStr) {
 
   const exactCodes = [
     'NEW_PARCEL', 'WAITING_PICKUP', 'PICKED_UP', 'SENT', 'RECEIVED',
-    'DISTRIBUTION', 'IN_PROGRESS', 'RETURNED', 'DELIVERED', 'POSTPONED',
+    'DISTRIBUTION', 'IN_PROGRESS', 'RETURNED', 'RECU_PAR_CLIENT', 'DELIVERED', 'POSTPONED',
     'NOANSWER', 'DEUX', 'TROIS', 'UNREACHABLE', 'OUT_OF_AREA', 'CANCELED',
     'REFUSE', 'SENT_BY_AMANA', 'RETURN_BY_AMANA', 'ERR', 'CANCELED_BY_VENDEUR',
     'CLIENT_INTERESE', 'PROGRAMMER', 'EN_VOYAGE', 'RELENCE_NEW_CLIENT',
@@ -113,8 +114,8 @@ function normalizeMaberrStatus(statusStr) {
     return 'NOANSWER';
   }
 
-  // "Reçu par client" (Maberr) = colis retourné et reçu physiquement par le vendeur
-  if (/re[çc]u par client/i.test(str)) return 'RETURNED';
+  // "Reçu par client" = colis retourné et remis physiquement au vendeur (retour au stock!)
+  if (/re[çc]u par client/i.test(str)) return 'RECU_PAR_CLIENT';
 
   // Demande de retour / En cours de retour / Retour & Relancer = toujours DEHORS (Sortie), PAS encore reçu!
   if (/demande de retour/i.test(str)) return 'CLSMM';
@@ -174,7 +175,7 @@ function formatStatus(statusStr) {
   return { code: normalized, label, color };
 }
 
-const FINAL_STATUSES = ["DELIVERED", "RETURNED", "CANCELED", "CANCELED_BY_VENDEUR", "REFUSE", "Livré", "Retourné", "Annulé", "Refusé"];
+const FINAL_STATUSES = ["DELIVERED", "RECU_PAR_CLIENT", "CANCELED_BY_VENDEUR", "Livré", "Reçu par client"];
 
 // ─── WhatsApp Auto-Messages par statut Maberr ──────────────────
 // Variables disponibles: {nom}, {produit}, {code}, {ville}, {prix}

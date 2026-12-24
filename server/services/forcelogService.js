@@ -174,8 +174,7 @@ class ForcelogService {
       if (
         FINAL_STATUSES.some(s => current.includes(s)) ||
         label.includes('Livré') ||
-        label.includes('Retourné') ||
-        label.includes('Annulé')
+        label.includes('Reçu par client')
       ) {
         continue;
       }

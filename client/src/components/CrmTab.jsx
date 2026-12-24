@@ -95,7 +95,7 @@ export function CrmTab({ orders = [], onOpenWhatsApp }) {
   const classifyOrder = (o) => {
     const s = `${o.statut || ''} ${o.statutLabel || ''}`.toLowerCase();
     if (s.includes('delivered') || s.includes('livré') || s.includes('livre')) return 'delivered';
-    if (s.includes('return') || s.includes('retour') || s.includes('refus')) return 'returned';
+    if (s.includes('return') || s.includes('retour') || s.includes('recu_par_client') || s.includes('reçu par client') || s.includes('refus')) return 'returned';
     if (s.includes('cancel') || s.includes('annul') || String(o.confirmation || '').toLowerCase().includes('annul')) return 'canceled';
     return 'pending';
   };

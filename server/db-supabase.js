@@ -793,12 +793,12 @@ class SupabaseDatabase {
           vendu += matchedQty;
           if (isLive) venduLive += matchedQty;
         }
-        // Reçu par client / Retourné -> revenu physiquement au stock (ni Vendu ni Sortie)
-        else if (st.includes('RETURNED') || lbl.includes('retourne') || lbl.includes('recu par client')) {
+        // UNIQUEMENT "Reçu par client" -> colis remis physiquement au vendeur (revient dans Stock Restant)
+        else if (st === 'RECU_PAR_CLIENT' || lbl.includes('recu par client')) {
           // Stock restored automatically
         }
-        // Ancienne commande importée déjà annulée/refusée -> pas en sortie active
-        else if (!isLive && (st.includes('CANCEL') || lbl.includes('annul') || st.includes('REFUS') || lbl.includes('refus'))) {
+        // Ancienne commande importée déjà annulée/refusée/retournée -> pas en sortie active
+        else if (!isLive && (st.includes('CANCEL') || lbl.includes('annul') || st.includes('REFUS') || lbl.includes('refus') || st.includes('RETURN') || lbl.includes('retour'))) {
           // Ignored for historical orders
         }
         // Tout autre statut (En attente, En transit, En cours, Reporté, Pas de réponse, En cours de retour, etc.) -> Commande Sortie
@@ -1500,7 +1500,7 @@ class SupabaseDatabase {
     const totalOrders = orders.length;
     const stOf = (o) => `${o.statut || ''} ${o.statutLabel || ''}`.toLowerCase();
     const isDelivered = (st) => st.includes('livr') || st.includes('delivered');
-    const isReturned = (st) => st.includes('retour') || st.includes('returned') || st.includes('refus') || st.includes('annul') || st.includes('cancel');
+    const isReturned = (st) => st.includes('retour') || st.includes('returned') || st.includes('recu_par_client') || st.includes('reçu par client') || st.includes('refus') || st.includes('annul') || st.includes('cancel');
     const deliveredOrders = orders.filter(o => isDelivered(stOf(o)));
     const returnedOrders = orders.filter(o => !isDelivered(stOf(o)) && isReturned(stOf(o)));
     const inTransitOrders = orders.filter(o => {
