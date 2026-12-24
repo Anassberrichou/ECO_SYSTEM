@@ -1222,8 +1222,9 @@ app.post('/api/webhooks/maberr', async (req, res) => {
     }
 
     const normalized = normalizeMaberrStatus(rawStatus);
-    const label = MABERR_STATUS_LABELS[normalized] || rawStatus;
-    const changed = order.statut !== normalized;
+    const isTechCode = /^[A-Z0-9_]+$/.test(rawStatus);
+    const label = !isTechCode ? rawStatus : (MABERR_STATUS_LABELS[normalized] || rawStatus);
+    const changed = order.statut !== normalized || order.statutLabel !== label;
 
     const history = Array.isArray(order.trackingHistory) ? [...order.trackingHistory] : [];
     if (changed) {
@@ -1281,8 +1282,9 @@ app.post('/api/webhooks/forcelog', async (req, res) => {
     }
 
     const normalized = normalizeMaberrStatus(rawStatus);
-    const label = MABERR_STATUS_LABELS[normalized] || rawStatus;
-    const changed = order.statut !== normalized;
+    const isTechCode = /^[A-Z0-9_]+$/.test(rawStatus);
+    const label = !isTechCode ? rawStatus : (MABERR_STATUS_LABELS[normalized] || rawStatus);
+    const changed = order.statut !== normalized || order.statutLabel !== label;
 
     const history = Array.isArray(order.trackingHistory) ? [...order.trackingHistory] : [];
     if (changed) {

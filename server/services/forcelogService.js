@@ -117,7 +117,7 @@ class ForcelogService {
       if (trackBody.RESULT === 'SUCCESS' && Array.isArray(trackBody.HISTORY) && trackBody.HISTORY.length > 0) {
         const last = trackBody.HISTORY[trackBody.HISTORY.length - 1];
         const rawCode = normalizeMaberrStatus(last.STATUS_CODE || last.STATUS_NAME || 'NEW_PARCEL');
-        const friendlyLabel = MABERR_STATUS_LABELS[rawCode] || last.STATUS_NAME || rawCode;
+        const friendlyLabel = (last.STATUS_NAME && String(last.STATUS_NAME).trim()) || MABERR_STATUS_LABELS[rawCode] || rawCode;
         return {
           success: true,
           rawStatus: rawCode,
@@ -125,7 +125,7 @@ class ForcelogService {
           description: last.CITY_NAME ? `${last.STATUS_NAME} (${last.CITY_NAME})` : (last.STATUS_NAME || ''),
           history: trackBody.HISTORY.map(h => ({
             status: normalizeMaberrStatus(h.STATUS_CODE || h.STATUS_NAME),
-            label: MABERR_STATUS_LABELS[normalizeMaberrStatus(h.STATUS_CODE)] || h.STATUS_NAME,
+            label: (h.STATUS_NAME && String(h.STATUS_NAME).trim()) || MABERR_STATUS_LABELS[normalizeMaberrStatus(h.STATUS_CODE)] || h.STATUS_CODE,
             city: h.CITY_NAME || '',
             date: h.TIME || (h.TIMESTAMP ? new Date(h.TIMESTAMP * 1000).toISOString() : '')
           }))
@@ -140,7 +140,7 @@ class ForcelogService {
       const pBody = parcelRes.data || {};
       if (pBody.RESULT === 'SUCCESS' && pBody.PARCEL) {
         const rawStatus = normalizeMaberrStatus(pBody.PARCEL.STATUS || 'NEW_PARCEL');
-        const friendlyLabel = MABERR_STATUS_LABELS[rawStatus] || pBody.PARCEL.STATUS || rawStatus;
+        const friendlyLabel = (pBody.PARCEL.STATUS && String(pBody.PARCEL.STATUS).trim()) || MABERR_STATUS_LABELS[rawStatus] || rawStatus;
         return {
           success: true,
           rawStatus,

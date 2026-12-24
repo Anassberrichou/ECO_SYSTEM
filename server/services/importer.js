@@ -229,7 +229,7 @@ class ImporterService {
         commentaire: get(row, 'commentaire'),
         confirmation,
         statut: fmt.code,
-        statutLabel: fmt.label,
+        statutLabel: rawStatut || fmt.label,
         maberrSent: Boolean(codeSuivi),
         importedFromSheet: true,
         createdAt: new Date(`${date}T12:00:00.000Z`).toISOString()

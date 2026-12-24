@@ -143,7 +143,9 @@ class MaberrService {
         const rawStatus = tracking.current_status || parcel.delivery_status || "UNKNOWN";
         const lastHistory = (tracking.history && tracking.history.length > 0) ? tracking.history[tracking.history.length - 1] : null;
         const description = lastHistory?.description || '';
-        const friendlyLabel = MABERR_STATUS_LABELS[rawStatus] || description || rawStatus;
+        const isTechCode = /^[A-Z0-9_]+$/.test(String(rawStatus || '').trim());
+        const exactText = !isTechCode ? String(rawStatus).trim() : (lastHistory?.status_name || '');
+        const friendlyLabel = exactText || MABERR_STATUS_LABELS[rawStatus] || description || rawStatus;
 
         return {
           success: true,
