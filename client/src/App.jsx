@@ -459,38 +459,41 @@ export function App() {
   // Handlers for Team
   const handleAddTeamMember = async (memberData) => {
     try {
-      const res = await api.createTeamMember(memberData);
+      const res = await api.createUser({
+        username: memberData.username,
+        password: memberData.password,
+        nom: memberData.nom,
+        role: memberData.role || memberData.accountRole || 'agent',
+        teamRole: memberData.teamRole || 'Confirmation',
+        telephone: memberData.telephone || '',
+        statut: 'Actif'
+      });
       if (res.success) {
-        if (memberData.createLogin && memberData.username) {
-          try {
-            await api.createUser({
-              username: memberData.username,
-              password: memberData.password,
-              nom: memberData.nom,
-              role: memberData.accountRole || 'agent',
-              telephone: memberData.telephone,
-              agentId: res.data.id
-            });
-            showToast('success', `Agent ${res.data.nom} ajouté avec son compte login (${memberData.username}) !`);
-          } catch (loginErr) {
-            showToast('success', `Agent ${res.data.nom} ajouté (compte login: ${loginErr.message})`);
-          }
-        } else {
-          showToast('success', `Agent ${res.data.nom} ajouté`);
-        }
+        showToast('success', `✅ Agent ${res.data.nom} créé avec login "${res.data.username}" !`);
         loadAllData();
+        return true;
+      } else {
+        showToast('error', res.message || "Erreur lors de la création de l'agent");
+        return false;
       }
     } catch (e) {
-      showToast('error', 'Erreur ajout agent');
+      showToast('error', "Erreur lors de l'ajout de l'agent");
+      return false;
     }
   };
 
-  const handleDeleteTeamMember = async (id) => {
+  const handleDeleteTeamMember = async (id, alreadyDeleted = false) => {
+    if (alreadyDeleted) {
+      loadAllData();
+      return;
+    }
     if (confirm('Supprimer cet agent ?')) {
-      const res = await api.deleteTeamMember(id);
+      const res = await api.deleteUser(id);
       if (res.success) {
         showToast('success', 'Agent supprimé');
         loadAllData();
+      } else {
+        showToast('error', res.message || 'Erreur suppression');
       }
     }
   };

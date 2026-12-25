@@ -14,6 +14,37 @@ const { SORTIE_STATUS_KEYWORDS } = require('./constants');
 
 const STORE_ID = process.env.STORE_ID || 'store_default_primary';
 
+function hashPassword(plain) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(plain), salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+function verifyPassword(plain, stored) {
+  if (!stored || !plain) return false;
+  const s = String(stored);
+  if (s.startsWith('scrypt:')) {
+    const parts = s.split(':');
+    if (parts.length !== 3) return false;
+    const [, salt, hashHex] = parts;
+    const derived = crypto.scryptSync(String(plain), salt, 64);
+    const expected = Buffer.from(hashHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+  // Legacy plaintext compatibility (auto-upgraded to scrypt on login)
+  const a = Buffer.from(String(plain), 'utf8');
+  const b = Buffer.from(s, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function sanitizeUser(u) {
+  if (!u) return null;
+  const { password, passwordHash, ...safe } = u;
+  return safe;
+}
+
 class SupabaseDatabase {
   constructor() {
     this.prisma = new PrismaClient();
@@ -217,6 +248,7 @@ class SupabaseDatabase {
       password: u.passwordHash,
       nom: u.nom,
       role: u.role === 'STORE_ADMIN' || u.role === 'SUPER_ADMIN' ? 'admin' : 'agent',
+      teamRole: u.teamRole || (u.role === 'STORE_ADMIN' || u.role === 'SUPER_ADMIN' ? 'Administrateur' : 'Confirmation'),
       telephone: u.telephone || '',
       statut: u.statut || 'Actif',
       createdAt: u.createdAt ? u.createdAt.toISOString() : new Date().toISOString()
@@ -936,28 +968,43 @@ class SupabaseDatabase {
     return false;
   }
 
-  // ─── TEAM ──────────────────────────────────────────────────────────────────
+  // ─── TEAM (backed directly by Supabase User table) ─────────────────────────
   getTeam() {
-    return this.data.team;
+    return this.data.users.map(u => ({
+      id: u.id,
+      nom: u.nom,
+      username: u.username,
+      role: u.teamRole || (u.role === 'admin' ? 'Administrateur' : 'Confirmation'),
+      accountRole: u.role,
+      telephone: u.telephone || '',
+      statut: u.statut || 'Actif',
+      createdAt: u.createdAt
+    }));
   }
 
   addTeamMember(memberData) {
-    const member = { id: 'tm_' + Date.now(), ...memberData };
-    this.data.team.push(member);
-    return member;
+    return this.addUser({
+      username: memberData.username || String(memberData.nom || 'agent').toLowerCase().replace(/[^a-z0-9]/g, '') + Math.floor(Math.random() * 90 + 10),
+      password: memberData.password || 'agent123',
+      nom: memberData.nom,
+      role: memberData.accountRole || 'agent',
+      teamRole: memberData.role || 'Confirmation',
+      telephone: memberData.telephone || '',
+      statut: memberData.statut || 'Actif'
+    });
   }
 
   updateTeamMember(id, updates) {
-    const idx = this.data.team.findIndex(t => t.id === id);
-    if (idx === -1) return null;
-    this.data.team[idx] = { ...this.data.team[idx], ...updates };
-    return this.data.team[idx];
+    return this.updateUser(id, {
+      ...(updates.nom !== undefined ? { nom: updates.nom } : {}),
+      ...(updates.telephone !== undefined ? { telephone: updates.telephone } : {}),
+      ...(updates.role !== undefined ? { teamRole: updates.role } : {}),
+      ...(updates.statut !== undefined ? { statut: updates.statut } : {})
+    });
   }
 
   deleteTeamMember(id) {
-    const lenBefore = this.data.team.length;
-    this.data.team = this.data.team.filter(t => t.id !== id);
-    return this.data.team.length < lenBefore;
+    return this.deleteUser(id);
   }
 
   // ─── EXPENSES ──────────────────────────────────────────────────────────────
@@ -1006,37 +1053,68 @@ class SupabaseDatabase {
     return false;
   }
 
-  // ─── USERS ─────────────────────────────────────────────────────────────────
+  // ─── USERS (Secured with scrypt password hashing + Supabase persistence) ───
   getUsers() {
-    return this.data.users;
+    return this.data.users.map(sanitizeUser);
   }
 
   getUserById(id) {
+    return sanitizeUser(this.data.users.find(u => u.id === id) || null);
+  }
+
+  _getRawUserById(id) {
     return this.data.users.find(u => u.id === id) || null;
   }
 
   getUserByUsername(username) {
-    return this.data.users.find(u => u.username === username) || null;
+    const target = String(username || '').trim().toLowerCase();
+    return this.data.users.find(u => String(u.username || '').trim().toLowerCase() === target) || null;
   }
 
   authenticate(username, password) {
     const user = this.getUserByUsername(username);
-    if (!user || user.password !== password) return null;
+    if (!user || !verifyPassword(password, user.password)) return null;
     if (user.statut === 'Inactif') return null;
-    const { password: _, ...safeUser } = user;
-    return safeUser;
+
+    // Auto-upgrade legacy plaintext password to salted scrypt hash
+    if (!String(user.password || '').startsWith('scrypt:')) {
+      const hashed = hashPassword(password);
+      user.password = hashed;
+      this._persist('upgradePasswordHash', () =>
+        this.prisma.user.update({ where: { id: user.id }, data: { passwordHash: hashed } })
+      );
+    }
+
+    return sanitizeUser(user);
   }
 
   addUser(userData) {
-    const id = 'usr_' + Date.now();
+    const cleanUsername = String(userData.username || '').trim().toLowerCase().replace(/\s+/g, '');
+    if (!cleanUsername || cleanUsername.length < 3) {
+      throw new Error("Le nom d'utilisateur doit contenir au moins 3 caractères.");
+    }
+    if (this.getUserByUsername(cleanUsername)) {
+      throw new Error(`Le nom d'utilisateur "${cleanUsername}" est déjà utilisé.`);
+    }
+    const rawPassword = String(userData.password || '').trim();
+    if (rawPassword.length < 4) {
+      throw new Error('Le mot de passe doit contenir au moins 4 caractères.');
+    }
+
+    const id = 'usr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5);
+    const hashed = hashPassword(rawPassword);
+    const role = userData.role === 'admin' ? 'admin' : 'agent';
+    const teamRole = userData.teamRole || (role === 'admin' ? 'Administrateur' : 'Confirmation');
+
     const user = {
       id,
-      username: userData.username,
-      password: userData.password || '1234',
-      nom: userData.nom || userData.username,
-      role: userData.role || 'agent',
-      telephone: userData.telephone || '',
-      statut: userData.statut || 'Actif',
+      username: cleanUsername,
+      password: hashed,
+      nom: String(userData.nom || cleanUsername).trim(),
+      role,
+      teamRole,
+      telephone: String(userData.telephone || '').trim(),
+      statut: userData.statut === 'Inactif' ? 'Inactif' : 'Actif',
       createdAt: new Date().toISOString()
     };
     this.data.users.push(user);
@@ -1050,18 +1128,51 @@ class SupabaseDatabase {
           passwordHash: user.password,
           nom: user.nom,
           role: prismaRole,
+          teamRole: user.teamRole,
           telephone: user.telephone,
           statut: user.statut
         }
       })
     );
-    return user;
+    return sanitizeUser(user);
   }
 
   updateUser(id, updates) {
     const idx = this.data.users.findIndex(u => u.id === id);
     if (idx === -1) return null;
-    const updated = { ...this.data.users[idx], ...updates };
+    const current = this.data.users[idx];
+
+    if (updates.username && updates.username.trim().toLowerCase() !== current.username.toLowerCase()) {
+      const cleanU = updates.username.trim().toLowerCase().replace(/\s+/g, '');
+      if (this.getUserByUsername(cleanU)) {
+        throw new Error(`Le nom d'utilisateur "${cleanU}" existe déjà.`);
+      }
+      updates.username = cleanU;
+    }
+
+    let nextPassword = current.password;
+    if (updates.password !== undefined && String(updates.password).trim() !== '') {
+      const rawPw = String(updates.password).trim();
+      if (rawPw.length < 4) {
+        throw new Error('Le mot de passe doit contenir au moins 4 caractères.');
+      }
+      nextPassword = hashPassword(rawPw);
+    }
+
+    const isPrimaryAdmin = current.username === 'admin';
+    const nextRole = isPrimaryAdmin ? 'admin' : (updates.role === 'admin' ? 'admin' : (updates.role === 'agent' ? 'agent' : current.role));
+    const nextStatut = isPrimaryAdmin ? 'Actif' : (updates.statut || current.statut);
+
+    const updated = {
+      ...current,
+      username: updates.username || current.username,
+      password: nextPassword,
+      nom: updates.nom !== undefined ? String(updates.nom).trim() : current.nom,
+      role: nextRole,
+      teamRole: updates.teamRole !== undefined ? String(updates.teamRole).trim() : current.teamRole,
+      telephone: updates.telephone !== undefined ? String(updates.telephone).trim() : current.telephone,
+      statut: nextStatut
+    };
     this.data.users[idx] = updated;
     const prismaRole = updated.role === 'admin' ? 'STORE_ADMIN' : 'AGENT';
     this._persist('updateUser', () =>
@@ -1072,22 +1183,24 @@ class SupabaseDatabase {
           passwordHash: updated.password,
           nom: updated.nom,
           role: prismaRole,
+          teamRole: updated.teamRole,
           telephone: updated.telephone,
           statut: updated.statut
         }
       })
     );
-    return updated;
+    return sanitizeUser(updated);
   }
 
   deleteUser(id) {
-    const lenBefore = this.data.users.length;
-    this.data.users = this.data.users.filter(u => u.id !== id);
-    if (this.data.users.length < lenBefore) {
-      this._persist('deleteUser', () => this.prisma.user.delete({ where: { id } }));
-      return true;
+    const target = this.data.users.find(u => u.id === id);
+    if (!target) return false;
+    if (target.username === 'admin') {
+      throw new Error('Impossible de supprimer le compte administrateur principal.');
     }
-    return false;
+    this.data.users = this.data.users.filter(u => u.id !== id);
+    this._persist('deleteUser', () => this.prisma.user.delete({ where: { id } }));
+    return true;
   }
 
   // ─── BLACKLIST & TRUST SCORE ───────────────────────────────────────────────

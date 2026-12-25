@@ -176,30 +176,70 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
-// ─── SESSIONS & AUTHENTICATION MIDDLEWARES ───────────────────
-const sessions = new Map();
+// ─── SIGNED TOKENS, RATE LIMIT & AUTHENTICATION MIDDLEWARES ──
+const TOKEN_SECRET = crypto
+  .createHash('sha256')
+  .update(process.env.AUTH_SECRET || process.env.DATABASE_URL || 'maberr_cod_pro_fallback_secret')
+  .digest();
+const revokedTokens = new Set();
+const loginAttempts = new Map(); // ip -> { count, resetAt }
+
+function getPasswordFingerprint(userId) {
+  const raw = typeof db._getRawUserById === 'function' ? db._getRawUserById(userId) : null;
+  if (!raw || !raw.password) return '';
+  return crypto.createHash('sha256').update(String(raw.password)).digest('hex').slice(0, 16);
+}
 
 function createSession(user) {
-  const token = 'maberr_' + crypto.randomBytes(24).toString('hex');
-  const session = {
+  const payload = {
     userId: user.id,
     username: user.username,
     role: user.role,
     nom: user.nom,
-    agentId: user.agentId || null,
-    telephone: user.telephone || '',
-    createdAt: Date.now()
+    pv: getPasswordFingerprint(user.id),
+    exp: Date.now() + 7 * 24 * 60 * 60 * 1000 // 7 days
   };
-  sessions.set(token, session);
-  return token;
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url');
+  return `mbt_${body}.${sig}`;
+}
+
+function verifySessionToken(token) {
+  if (!token || !token.startsWith('mbt_') || revokedTokens.has(token)) return null;
+  const parts = token.slice(4).split('.');
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url');
+  const a = Buffer.from(sig, 'utf8');
+  const b = Buffer.from(expectedSig, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+  try {
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!payload.userId || !payload.exp || Date.now() > payload.exp) return null;
+
+    // Live DB check: reject deleted, deactivated, or password-changed accounts immediately
+    const liveUser = db.getUserById(payload.userId);
+    if (!liveUser || liveUser.statut === 'Inactif') return null;
+    if (payload.pv && getPasswordFingerprint(payload.userId) !== payload.pv) return null;
+
+    return {
+      userId: liveUser.id,
+      username: liveUser.username,
+      role: liveUser.role,
+      nom: liveUser.nom,
+      telephone: liveUser.telephone || ''
+    };
+  } catch {
+    return null;
+  }
 }
 
 function optionalAuth(req, res, next) {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
-  if (token && sessions.has(token)) {
-    req.user = sessions.get(token);
-  }
+  const session = verifySessionToken(token);
+  if (session) req.user = session;
   next();
 }
 
@@ -209,9 +249,9 @@ function requireAuth(req, res, next) {
   if (!token) {
     return res.status(401).json({ success: false, message: 'Authentification requise.' });
   }
-  const session = sessions.get(token);
+  const session = verifySessionToken(token);
   if (!session) {
-    return res.status(401).json({ success: false, message: 'Session expirée. Veuillez vous reconnecter.' });
+    return res.status(401).json({ success: false, message: 'Session expirée ou compte désactivé. Veuillez vous reconnecter.' });
   }
   req.user = session;
   next();
@@ -223,7 +263,7 @@ function requireAdmin(req, res, next) {
   if (!token) {
     return res.status(401).json({ success: false, message: 'Authentification requise.' });
   }
-  const session = sessions.get(token);
+  const session = verifySessionToken(token);
   if (!session) {
     return res.status(401).json({ success: false, message: 'Session expirée.' });
   }
@@ -239,14 +279,27 @@ app.use(optionalAuth);
 // ─── AUTHENTICATION ROUTES ──────────────────────────────────
 app.post('/api/auth/login', (req, res) => {
   try {
+    const ip = req.ip || req.headers['x-forwarded-for'] || 'local';
+    const now = Date.now();
+    const entry = loginAttempts.get(ip);
+    if (entry && entry.resetAt > now && entry.count >= 10) {
+      return res.status(429).json({
+        success: false,
+        message: 'Trop de tentatives échouées. Réessayez dans 15 minutes.'
+      });
+    }
+
     const { username, password } = req.body;
     if (!username || !password) {
       return res.status(400).json({ success: false, message: 'Nom d\'utilisateur et mot de passe requis.' });
     }
     const user = db.authenticate(username, password);
     if (!user) {
-      return res.status(401).json({ success: false, message: 'Identifiant ou mot de passe incorrect.' });
+      const nextCount = entry && entry.resetAt > now ? entry.count + 1 : 1;
+      loginAttempts.set(ip, { count: nextCount, resetAt: now + 15 * 60 * 1000 });
+      return res.status(401).json({ success: false, message: 'Identifiant ou mot de passe incorrect (ou compte désactivé).' });
     }
+    loginAttempts.delete(ip);
     const token = createSession(user);
     db.logAction("AUTH_LOGIN", `Connexion réussie: ${user.username} (${user.role === 'admin' ? '👑 Admin' : '🎧 Agent'})`);
     res.json({ success: true, token, user });
@@ -266,7 +319,7 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 app.post('/api/auth/logout', (req, res) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
-  if (token) sessions.delete(token);
+  if (token) revokedTokens.add(token);
   res.json({ success: true, message: 'Déconnecté avec succès.' });
 });
 
@@ -823,21 +876,38 @@ app.delete('/api/inventory/:id', (req, res) => {
   res.json({ success });
 });
 
-// ─── TEAM ROUTES ────────────────────────────────────────────
+// ─── TEAM ROUTES (Admin-only write, backed by Supabase User table) ──
 app.get('/api/team', (req, res) => {
   const team = db.getTeam();
   res.json({ success: true, data: team });
 });
 
-app.post('/api/team', (req, res) => {
-  const member = db.addTeamMember(req.body);
-  res.status(201).json({ success: true, data: member });
+app.post('/api/team', requireAdmin, (req, res) => {
+  try {
+    const member = db.addTeamMember(req.body);
+    res.status(201).json({ success: true, data: member });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
 });
 
-app.put('/api/team/:id', (req, res) => {
-  const member = db.updateTeamMember(req.params.id, req.body);
-  if (!member) return res.status(404).json({ success: false, message: "Agent introuvable" });
-  res.json({ success: true, data: member });
+app.put('/api/team/:id', requireAdmin, (req, res) => {
+  try {
+    const member = db.updateTeamMember(req.params.id, req.body);
+    if (!member) return res.status(404).json({ success: false, message: "Agent introuvable" });
+    res.json({ success: true, data: member });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+app.delete('/api/team/:id', requireAdmin, (req, res) => {
+  try {
+    const ok = db.deleteTeamMember(req.params.id);
+    res.json({ success: ok });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
 });
 
 // ─── MEDIA ROUTES ───────────────────────────────────────────
