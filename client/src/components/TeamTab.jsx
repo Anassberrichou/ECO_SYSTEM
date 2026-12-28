@@ -10,7 +10,9 @@ import {
   Check,
   Power,
   Copy,
-  RefreshCw
+  RefreshCw,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import * as api from '../api';
 
@@ -20,6 +22,11 @@ export function TeamTab({ team = [], stats, onDeleteMember, onOpenNewAgentModal,
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [editingUserId, setEditingUserId] = useState(null);
   const [newPassword, setNewPassword] = useState('');
+  const [revealedIds, setRevealedIds] = useState({});
+
+  const toggleReveal = (id) => {
+    setRevealedIds(prev => ({ ...prev, [id]: !prev[id] }));
+  };
 
   const isAdmin = currentUser?.role === 'admin';
 
@@ -110,9 +117,10 @@ export function TeamTab({ team = [], stats, onDeleteMember, onOpenNewAgentModal,
 
   const handleCopyAccess = (u) => {
     const url = window.location.origin;
-    const text = `Accès Système COD:\nLien: ${url}\nUtilisateur: ${u.username}`;
+    const codeLine = u.adminVisibleCode ? `\nCode: ${u.adminVisibleCode}` : '';
+    const text = `Accès Système COD:\nLien: ${url}\nLogin: ${u.username}${codeLine}`;
     navigator.clipboard.writeText(text);
-    onShowToast?.('success', `📋 Lien + identifiant "${u.username}" copiés !`);
+    onShowToast?.('success', `📋 Lien + Login${u.adminVisibleCode ? ' + Code' : ''} copiés pour "${u.username}" !`);
   };
 
   const displayedMembers = users.length > 0 ? users : team;
@@ -251,6 +259,7 @@ export function TeamTab({ team = [], stats, onDeleteMember, onOpenNewAgentModal,
               <thead>
                 <tr className="border-b border-slate-100 text-slate-400 uppercase tracking-wider font-extrabold text-[10px]">
                   <th className="pb-3 pl-3">Login</th>
+                  <th className="pb-3">Code Actuel</th>
                   <th className="pb-3">Nom</th>
                   <th className="pb-3">Rôle Système</th>
                   <th className="pb-3">Statut</th>
@@ -275,6 +284,25 @@ export function TeamTab({ team = [], stats, onDeleteMember, onOpenNewAgentModal,
                           </div>
                           <span className="font-mono font-bold text-slate-900">{u.username}</span>
                         </div>
+                      </td>
+                      <td className="py-3">
+                        {u.adminVisibleCode ? (
+                          <div className="inline-flex items-center gap-1.5 bg-slate-100 px-2.5 py-1 rounded-lg">
+                            <span className="font-mono font-bold text-slate-800">
+                              {revealedIds[u.id] ? u.adminVisibleCode : '••••••••'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleReveal(u.id)}
+                              title={revealedIds[u.id] ? 'Masquer le code' : 'Afficher le code'}
+                              className="text-slate-500 hover:text-slate-900 cursor-pointer"
+                            >
+                              {revealedIds[u.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-slate-400 italic">Cliquez "Code" pour définir</span>
+                        )}
                       </td>
                       <td className="py-3 font-bold text-slate-800">{u.nom}</td>
                       <td className="py-3">

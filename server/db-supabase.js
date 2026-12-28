@@ -45,6 +45,33 @@ function sanitizeUser(u) {
   return safe;
 }
 
+const CODE_VAULT_KEY = crypto
+  .createHash('sha256')
+  .update(process.env.AUTH_SECRET || process.env.DATABASE_URL || 'maberr_cod_pro_fallback_secret')
+  .digest();
+
+function encryptVaultCode(plain) {
+  if (!plain) return '';
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', CODE_VAULT_KEY, iv);
+  const enc = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1:${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+}
+
+function decryptVaultCode(blob) {
+  if (!blob || !String(blob).startsWith('v1:')) return '';
+  try {
+    const [, ivHex, tagHex, encHex] = String(blob).split(':');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', CODE_VAULT_KEY, Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const dec = Buffer.concat([decipher.update(Buffer.from(encHex, 'hex')), decipher.final()]);
+    return dec.toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
 class SupabaseDatabase {
   constructor() {
     this.prisma = new PrismaClient();
@@ -339,7 +366,8 @@ class SupabaseDatabase {
             forcelogApiToken: s.forcelogApiToken || '',
             forcelogBaseUrl: s.forcelogBaseUrl || 'https://api.forcelog.ma/customer',
             defaultTransporteur: s.defaultTransporteur || 'maberr',
-            productCodePrefixes: s.productCodePrefixes || {}
+            productCodePrefixes: s.productCodePrefixes || {},
+            agentCodeVault: s.agentCodeVault || {}
           }
         },
         create: {
@@ -361,7 +389,8 @@ class SupabaseDatabase {
             forcelogApiToken: s.forcelogApiToken || '',
             forcelogBaseUrl: s.forcelogBaseUrl || 'https://api.forcelog.ma/customer',
             defaultTransporteur: s.defaultTransporteur || 'maberr',
-            productCodePrefixes: s.productCodePrefixes || {}
+            productCodePrefixes: s.productCodePrefixes || {},
+            agentCodeVault: s.agentCodeVault || {}
           }
         }
       })
@@ -1054,8 +1083,28 @@ class SupabaseDatabase {
   }
 
   // ─── USERS (Secured with scrypt password hashing + Supabase persistence) ───
-  getUsers() {
-    return this.data.users.map(sanitizeUser);
+  getUsers(includeAdminVault = false) {
+    const vault = this.data.settings?.agentCodeVault || {};
+    return this.data.users.map(u => {
+      const safe = sanitizeUser(u);
+      if (includeAdminVault) {
+        // Reveal AES-GCM encrypted code for Admin only (or legacy plaintext if not yet upgraded)
+        const dec = decryptVaultCode(vault[u.id]);
+        const legacyPlain = u.password && !String(u.password).startsWith('scrypt:') ? String(u.password) : '';
+        return { ...safe, adminVisibleCode: dec || legacyPlain || '' };
+      }
+      return safe;
+    });
+  }
+
+  _saveAgentVaultCode(userId, plainPassword) {
+    const nextVault = { ...(this.data.settings?.agentCodeVault || {}) };
+    if (plainPassword) {
+      nextVault[userId] = encryptVaultCode(plainPassword);
+    } else {
+      delete nextVault[userId];
+    }
+    this.updateSettings({ agentCodeVault: nextVault });
   }
 
   getUserById(id) {
@@ -1125,6 +1174,7 @@ class SupabaseDatabase {
       createdAt: new Date().toISOString()
     };
     this.data.users.push(user);
+    this._saveAgentVaultCode(user.id, rawPassword);
     const prismaRole = user.role === 'admin' ? 'STORE_ADMIN' : 'AGENT';
     this._persist('addUser', () =>
       this.prisma.user.create({
@@ -1158,12 +1208,14 @@ class SupabaseDatabase {
     }
 
     let nextPassword = current.password;
+    let newPlainForVault = null;
     if (updates.password !== undefined && String(updates.password).trim() !== '') {
       const rawPw = String(updates.password).trim();
       if (rawPw.length < 4) {
         throw new Error('Le mot de passe doit contenir au moins 4 caractères.');
       }
       nextPassword = hashPassword(rawPw);
+      newPlainForVault = rawPw;
     }
 
     const isPrimaryAdmin = current.username === 'admin';
@@ -1181,6 +1233,9 @@ class SupabaseDatabase {
       statut: nextStatut
     };
     this.data.users[idx] = updated;
+    if (newPlainForVault) {
+      this._saveAgentVaultCode(id, newPlainForVault);
+    }
     const prismaRole = updated.role === 'admin' ? 'STORE_ADMIN' : 'AGENT';
     this._persist('updateUser', () =>
       this.prisma.user.update({
@@ -1206,6 +1261,7 @@ class SupabaseDatabase {
       throw new Error('Impossible de supprimer le compte administrateur principal.');
     }
     this.data.users = this.data.users.filter(u => u.id !== id);
+    this._saveAgentVaultCode(id, null);
     this._persist('deleteUser', () => this.prisma.user.delete({ where: { id } }));
     return true;
   }

@@ -325,7 +325,7 @@ app.post('/api/auth/logout', (req, res) => {
 
 // ─── USER ACCOUNTS MANAGEMENT ───────────────────────────────
 app.get('/api/users', requireAdmin, (req, res) => {
-  res.json({ success: true, data: db.getUsers() });
+  res.json({ success: true, data: db.getUsers(true) });
 });
 
 app.post('/api/users', requireAdmin, (req, res) => {
