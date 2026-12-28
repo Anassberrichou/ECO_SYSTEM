@@ -72,8 +72,14 @@ export function InventoryTab({
   const productCodePrefixes = settings?.productCodePrefixes || {};
 
   const uniqueProducts = useMemo(() => {
-    const set = new Set(inventory.map(i => (i.produit || '').trim()).filter(Boolean));
-    return Array.from(set);
+    const map = {};
+    for (const i of inventory) {
+      const raw = (i.produit || '').trim();
+      if (!raw) continue;
+      const key = raw.toLowerCase();
+      if (!map[key]) map[key] = raw.toUpperCase();
+    }
+    return Object.values(map);
   }, [inventory]);
 
   // Global KPIs
@@ -107,7 +113,7 @@ export function InventoryTab({
   // Filtered list
   const filteredInventory = useMemo(() => {
     return inventory.filter((item) => {
-      if (productFilter !== 'ALL' && (item.produit || '').trim() !== productFilter) return false;
+      if (productFilter !== 'ALL' && (item.produit || '').trim().toLowerCase() !== productFilter.toLowerCase()) return false;
 
       const r = Number(item.stockRestant) || 0;
       const res = Number(item.leadsReserve) || 0;
@@ -127,16 +133,17 @@ export function InventoryTab({
     });
   }, [inventory, productFilter, statusFilter, searchTerm]);
 
-  // Group filtered items by product name, with per-product & per-color summary
+  // Group filtered items by product name (case-insensitive: "asics" === "ASICS")
   const groupedProducts = useMemo(() => {
     const groups = {};
     for (const item of filteredInventory) {
-      const key = (item.produit || 'Sans nom').trim();
-      if (!groups[key]) groups[key] = [];
-      groups[key].push(item);
+      const raw = (item.produit || 'Sans nom').trim();
+      const key = raw.toLowerCase();
+      if (!groups[key]) groups[key] = { displayName: raw.toUpperCase(), items: [] };
+      groups[key].items.push(item);
     }
 
-    return Object.entries(groups).map(([productName, items]) => {
+    return Object.values(groups).map(({ displayName: productName, items }) => {
       // Sort variants by color then numeric size
       const sortedItems = [...items].sort((a, b) => {
         const [ca = '', sa = ''] = String(a.variante || '').split('/');

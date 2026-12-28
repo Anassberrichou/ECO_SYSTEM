@@ -173,8 +173,14 @@ export function ReturnsTab({
   }, [orders]);
 
   const uniqueProducts = useMemo(() => {
-    const set = new Set(returnOrders.map(o => (o.marchandise || '').trim()).filter(Boolean));
-    return Array.from(set);
+    const map = {};
+    for (const o of returnOrders) {
+      const raw = (o.marchandise || '').trim();
+      if (!raw) continue;
+      const key = raw.toLowerCase();
+      if (!map[key]) map[key] = raw.toUpperCase();
+    }
+    return Object.values(map);
   }, [returnOrders]);
 
   // Global KPIs
@@ -188,13 +194,14 @@ export function ReturnsTab({
     const totalAmount = returnOrders.reduce((s, o) => s + (Number(o.prix) || 0), 0);
     const returnRate = totalAllOrders > 0 ? Math.round((totalReturns / totalAllOrders) * 100) : 0;
 
-    // Breakdown by product (return rate %)
+    // Breakdown by product (return rate %, case-insensitive so "asics" === "ASICS")
     const prodMap = {};
     for (const o of orders) {
-      const p = (o.marchandise || 'Autre').trim();
-      if (!prodMap[p]) prodMap[p] = { name: p, total: 0, returns: 0 };
-      prodMap[p].total++;
-      if (isReturnOrder(o)) prodMap[p].returns++;
+      const raw = (o.marchandise || 'Autre').trim();
+      const key = raw.toLowerCase();
+      if (!prodMap[key]) prodMap[key] = { name: raw.toUpperCase(), total: 0, returns: 0 };
+      prodMap[key].total++;
+      if (isReturnOrder(o)) prodMap[key].returns++;
     }
     const byProduct = Object.values(prodMap)
       .filter(p => p.returns > 0)
@@ -224,7 +231,7 @@ export function ReturnsTab({
   const filteredReturns = useMemo(() => {
     const base = returnOrders.filter(o => {
       if (carrierFilter !== 'ALL' && (o.transporteur || 'maberr') !== carrierFilter) return false;
-      if (productFilter !== 'ALL' && (o.marchandise || '').trim() !== productFilter) return false;
+      if (productFilter !== 'ALL' && (o.marchandise || '').trim().toLowerCase() !== productFilter.toLowerCase()) return false;
 
       const code = String(o.statut || '').toUpperCase();
       const lbl = normStr(`${o.statut || ''} ${o.statutLabel || ''}`);
