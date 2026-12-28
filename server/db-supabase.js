@@ -1008,6 +1008,51 @@ class SupabaseDatabase {
     return updated;
   }
 
+  restoreInventoryForOrder(order) {
+    if (!order) return { restoredCount: 0, items: [] };
+    const normText = (s) =>
+      String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    const normVar = (s) => normText(s).replace(/[^a-z0-9]/g, '');
+
+    const matchesProduct = (orderProd, invProd) => {
+      const op = normText(orderProd);
+      const ip = normText(invProd);
+      if (!op || !ip) return false;
+      if (op === ip) return true;
+      const esc = ip.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`(^|\\s|\\-|\\/)${esc}($|\\s|\\-|\\/)`).test(op);
+    };
+
+    const getMatchedQty = (rawVar, invVar, rawQty) => {
+      const qty = Math.max(1, Number(rawQty) || 1);
+      const iv = normVar(invVar);
+      if (!iv) return qty;
+      const rv = String(rawVar || '').trim();
+      if (!rv) return 0;
+      const tokens = rv.split(/[,;\n+]+/).map(t => normVar(t)).filter(Boolean);
+      if (tokens.length > 1) {
+        return tokens.filter(t => t === iv || t.includes(iv) || iv.includes(t)).length;
+      }
+      const single = tokens[0] || normVar(rv);
+      return single === iv || single.includes(iv) ? qty : 0;
+    };
+
+    let restoredCount = 0;
+    const restoredItems = [];
+    for (const item of this.data.inventory) {
+      if (!matchesProduct(order.marchandise, item.produit)) continue;
+      const qty = getMatchedQty(order.variante, item.variante, order.quantite);
+      if (qty > 0) {
+        this.updateInventoryItem(item.id, {
+          stockInitial: (Number(item.stockInitial) || 0) + qty
+        });
+        restoredCount += qty;
+        restoredItems.push({ produit: item.produit, variante: item.variante, qty });
+      }
+    }
+    return { restoredCount, items: restoredItems };
+  }
+
   deleteInventoryItem(id) {
     const lenBefore = this.data.inventory.length;
     this.data.inventory = this.data.inventory.filter(i => i.id !== id);

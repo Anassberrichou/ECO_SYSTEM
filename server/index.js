@@ -773,11 +773,21 @@ app.post('/api/orders/:id/confirm-return-received', requireAuth, (req, res) => {
 
     const now = new Date().toISOString();
     const history = Array.isArray(order.trackingHistory) ? [...order.trackingHistory] : [];
+    const alreadyRestored = history.some(h => h && h.stockRestored === true);
+    const wasAlreadyRecu = String(order.statut || '').toUpperCase() === 'RECU_PAR_CLIENT';
+
+    // For historical imported orders (not deducted from live stockBase), explicitly add +qty back to Stock Restant once
+    let restoredInfo = { restoredCount: 0, items: [] };
+    if (order.importedFromSheet && !alreadyRestored && !wasAlreadyRecu && typeof db.restoreInventoryForOrder === 'function') {
+      restoredInfo = db.restoreInventoryForOrder(order);
+    }
+
     history.push({
       status: 'RECU_PAR_CLIENT',
       label: 'Reçu par client',
       date: now,
       locked: true,
+      stockRestored: true,
       source: 'manual_confirm',
       by: req.user?.username || 'admin'
     });
@@ -791,10 +801,10 @@ app.post('/api/orders/:id/confirm-return-received', requireAuth, (req, res) => {
 
     db.logAction(
       'RETURN_CONFIRMED_LOCKED',
-      `Retour confirmé "Reçu par client" & verrouillé 🔒 (${order.codeSuivi || order.id}) par ${req.user?.username || 'admin'}`
+      `Retour confirmé "Reçu par client" & verrouillé 🔒 (${order.codeSuivi || order.id})${restoredInfo.restoredCount > 0 ? ` (+${restoredInfo.restoredCount} remis en stock)` : ''} par ${req.user?.username || 'admin'}`
     );
 
-    res.json({ success: true, data: updated });
+    res.json({ success: true, data: updated, stockRestored: restoredInfo });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
