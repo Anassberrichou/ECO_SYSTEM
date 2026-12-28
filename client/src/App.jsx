@@ -202,6 +202,56 @@ export function App() {
     }, 4500);
   };
 
+  // Silent real-time refresh (no loading spinner, no UI flicker)
+  const refreshLiveData = async () => {
+    try {
+      const [dashRes, leadsRes, ordersRes, invRes] = await Promise.all([
+        api.fetchDashboard(),
+        api.fetchLeads(),
+        api.fetchOrders(),
+        api.fetchInventory(),
+      ]);
+      if (dashRes.success) setStats(dashRes.data);
+      if (leadsRes.success) setLeads(leadsRes.data);
+      if (ordersRes.success) setOrders(ordersRes.data);
+      if (invRes.success) setInventory(invRes.data);
+    } catch {
+      // Ignore transient network blips during background refresh
+    }
+  };
+
+  // Real-time SSE subscription + tab focus + gentle fallback poll
+  useEffect(() => {
+    if (!currentUser) return;
+    let es = null;
+    try {
+      es = new EventSource('/api/events');
+      es.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg.type === 'update') {
+            refreshLiveData();
+          }
+        } catch {}
+      };
+    } catch {}
+
+    const onVisibility = () => {
+      if (!document.hidden) refreshLiveData();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    const interval = setInterval(() => {
+      if (!document.hidden) refreshLiveData();
+    }, 15000);
+
+    return () => {
+      if (es) es.close();
+      document.removeEventListener('visibilitychange', onVisibility);
+      clearInterval(interval);
+    };
+  }, [currentUser]);
+
   // Initial Data Fetch
   const loadAllData = async () => {
     setLoading(true);

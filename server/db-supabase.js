@@ -76,6 +76,7 @@ class SupabaseDatabase {
   constructor() {
     this.prisma = new PrismaClient();
     this.initialized = false;
+    this._changeListeners = new Set();
     this.data = {
       settings: {
         maberrApiToken: '',
@@ -103,6 +104,17 @@ class SupabaseDatabase {
       media: [],
       products: []
     };
+  }
+
+  onChange(fn) {
+    this._changeListeners.add(fn);
+    return () => this._changeListeners.delete(fn);
+  }
+
+  _emitChange(entity = 'all') {
+    for (const fn of this._changeListeners) {
+      try { fn(entity); } catch {}
+    }
   }
 
   _persist(label, promiseFn) {
@@ -486,6 +498,7 @@ class SupabaseDatabase {
     };
 
     this.data.leads.unshift(lead);
+    this._emitChange('leads');
     this._persist('addLead', () =>
       this.prisma.lead.create({
         data: {
@@ -521,6 +534,7 @@ class SupabaseDatabase {
     const current = this.data.leads[idx];
     const updated = { ...current, ...updates };
     this.data.leads[idx] = updated;
+    this._emitChange('leads');
 
     this._persist('updateLead', () =>
       this.prisma.lead.update({
@@ -557,6 +571,7 @@ class SupabaseDatabase {
     const lenBefore = this.data.leads.length;
     this.data.leads = this.data.leads.filter(l => l.id !== id);
     if (this.data.leads.length < lenBefore) {
+      this._emitChange('leads');
       this._persist('deleteLead', () => this.prisma.lead.delete({ where: { id } }));
       return true;
     }
@@ -603,6 +618,7 @@ class SupabaseDatabase {
     };
 
     this.data.orders.unshift(order);
+    this._emitChange('orders');
     this._persist('addOrder', () =>
       this.prisma.order.create({
         data: {
@@ -642,6 +658,7 @@ class SupabaseDatabase {
 
     const updated = { ...this.data.orders[idx], ...updates };
     this.data.orders[idx] = updated;
+    this._emitChange('orders');
 
     this._persist('updateOrder', () =>
       this.prisma.order.update({
@@ -678,6 +695,7 @@ class SupabaseDatabase {
     const lenBefore = this.data.orders.length;
     this.data.orders = this.data.orders.filter(o => o.id !== id);
     if (this.data.orders.length < lenBefore) {
+      this._emitChange('orders');
       this._persist('deleteOrder', () => this.prisma.order.delete({ where: { id } }));
       return true;
     }
@@ -944,6 +962,7 @@ class SupabaseDatabase {
         coutAchat: coutAchat || existing.coutAchat
       };
       this.data.inventory[existingIdx] = updated;
+      this._emitChange('inventory');
       this._persist('addInventoryItem:upsert', () =>
         this.prisma.inventoryItem.upsert({
           where: { storeId_produit_variante: { storeId: STORE_ID, produit: existing.produit, variante: existing.variante } },
@@ -957,6 +976,7 @@ class SupabaseDatabase {
     const id = 'inv_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
     const item = { id, produit, variante, stockInitial, prixVente, coutAchat };
     this.data.inventory.push(item);
+    this._emitChange('inventory');
     this._persist('addInventoryItem', () =>
       this.prisma.inventoryItem.upsert({
         where: { storeId_produit_variante: { storeId: STORE_ID, produit: item.produit, variante: item.variante } },
@@ -972,6 +992,7 @@ class SupabaseDatabase {
     if (idx === -1) return null;
     const updated = { ...this.data.inventory[idx], ...updates };
     this.data.inventory[idx] = updated;
+    this._emitChange('inventory');
     this._persist('updateInventoryItem', () =>
       this.prisma.inventoryItem.update({
         where: { id },
@@ -991,6 +1012,7 @@ class SupabaseDatabase {
     const lenBefore = this.data.inventory.length;
     this.data.inventory = this.data.inventory.filter(i => i.id !== id);
     if (this.data.inventory.length < lenBefore) {
+      this._emitChange('inventory');
       this._persist('deleteInventoryItem', () => this.prisma.inventoryItem.delete({ where: { id } }));
       return true;
     }

@@ -359,6 +359,44 @@ app.delete('/api/users/:id', requireAdmin, (req, res) => {
   }
 });
 
+// ─── REAL-TIME LIVE EVENTS (SSE) ────────────────────────────
+const sseClients = new Set();
+let sseBroadcastTimer = null;
+
+function broadcastLiveUpdate(entity = 'all') {
+  if (sseClients.size === 0) return;
+  if (sseBroadcastTimer) clearTimeout(sseBroadcastTimer);
+  sseBroadcastTimer = setTimeout(() => {
+    const payload = `data: ${JSON.stringify({ type: 'update', entity, ts: Date.now() })}\n\n`;
+    for (const res of sseClients) {
+      try { res.write(payload); } catch { sseClients.delete(res); }
+    }
+  }, 250);
+}
+
+if (typeof db.onChange === 'function') {
+  db.onChange((entity) => broadcastLiveUpdate(entity));
+}
+
+app.get('/api/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+  res.write(`data: ${JSON.stringify({ type: 'connected', ts: Date.now() })}\n\n`);
+
+  sseClients.add(res);
+  const keepAlive = setInterval(() => {
+    try { res.write(': ping\n\n'); } catch { clearInterval(keepAlive); sseClients.delete(res); }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    sseClients.delete(res);
+  });
+});
+
 // ─── DASHBOARD & METADATA ───────────────────────────────────
 app.get('/api/dashboard', (req, res) => {
   try {
