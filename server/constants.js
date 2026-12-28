@@ -36,7 +36,10 @@ const MABERR_STATUS_MAP = {
   "ASMM":                { label: "❌ Annulé (Suivi)", color: "#f02222", name: "(Annulé) – Suivi" },
   "EVSMM":               { label: "✈️ En Voyage (Suivi)", color: "#666666", name: "(En voyage) – Suivi" },
   "CLSMM":               { label: "🔄 Demande de retour", color: "#0050f0", name: "Demande de retour" },
+  "RETURN_REQUESTED":    { label: "🔄 Demande de retour", color: "#0050f0", name: "RETURN_REQUESTED" },
   "EN_COURS_RETOUR":     { label: "🚚 En cours de retour", color: "#f97316", name: "En cours de retour" },
+  "RECU_PAR_AGENCE":     { label: "🏢 Reçu par agence", color: "#8b5cf6", name: "Reçu par agence" },
+  "EXPEDIER_VERS_CLIENT":{ label: "📤 Expédier vers client", color: "#d97706", name: "Expédier vers client" },
   "ENDOMMAGER":          { label: "💥 Endommagé", color: "#ff6bf3", name: "Endommager" },
   "CONF":                { label: "✔️ Confirmé (Suivi)", color: "#58d673", name: "(Confirmé) – Suivi" },
   "SJ2PR":               { label: "📵 Suivi J2 — Pas de réponse", color: "#bfbfbf", name: "(Suivi J2 – Pas de réponse)" },
@@ -100,7 +103,7 @@ function normalizeMaberrStatus(statusStr) {
     'REFUSE', 'SENT_BY_AMANA', 'RETURN_BY_AMANA', 'ERR', 'CANCELED_BY_VENDEUR',
     'CLIENT_INTERESE', 'PROGRAMMER', 'EN_VOYAGE', 'RELENCE_NEW_CLIENT',
     'WAIT_RELANCE', 'BV', 'SMMPDR', 'SMMR', 'SMMCI', 'NESMM', 'ISMM',
-    'ASMM', 'EVSMM', 'CLSMM', 'EN_COURS_RETOUR', 'ENDOMMAGER', 'CONF', 'SJ2PR', 'SJ3PR'
+    'ASMM', 'EVSMM', 'CLSMM', 'RETURN_REQUESTED', 'EN_COURS_RETOUR', 'RECU_PAR_AGENCE', 'EXPEDIER_VERS_CLIENT', 'ENDOMMAGER', 'CONF', 'SJ2PR', 'SJ3PR'
   ];
   if (exactCodes.includes(upper)) return upper;
   if (upper === 'CANCELLED') return 'CANCELED';
@@ -117,8 +120,14 @@ function normalizeMaberrStatus(statusStr) {
   // "Reçu par client" = colis retourné et remis physiquement au vendeur (retour au stock!)
   if (/re[çc]u par client/i.test(str)) return 'RECU_PAR_CLIENT';
 
-  // Demande de retour / En cours de retour / Retour & Relancer = toujours DEHORS (Sortie), PAS encore reçu!
-  if (/demande de retour/i.test(str)) return 'CLSMM';
+  // "Expédier vers client" = colis retour expédié vers l'expéditeur (en attente confirmation manuelle)
+  if (/exp[ée]di[ée]r?\s+vers\s+client/i.test(str)) return 'EXPEDIER_VERS_CLIENT';
+
+  // "Reçu par agence" = colis retour reçu à l'agence
+  if (/re[çc]u par agence/i.test(str)) return 'RECU_PAR_AGENCE';
+
+  // Demande de retour / RETURN_REQUESTED / En cours de retour / Retour & Relancer = toujours DEHORS (Sortie)
+  if (/return_requested|demande de retour/i.test(str)) return 'RETURN_REQUESTED';
   if (/en cours de retour|retour\s*&\s*relancer|retour en cours/i.test(str)) return 'EN_COURS_RETOUR';
 
   // Livré
@@ -130,8 +139,8 @@ function normalizeMaberrStatus(statusStr) {
   // Retourné final (sans "en cours" ni "demande")
   if (str.includes('Retourné') || str.includes('retourné') || /^retour$/i.test(str)) return 'RETURNED';
 
-  // Expédier vers agence / Reçu par agence
-  if (/exp[ée]dier vers agence|re[çc]u par agence/i.test(str)) return 'RECEIVED';
+  // Expédier vers agence
+  if (/exp[ée]di[ée]r?\s+vers\s+agence/i.test(str)) return 'RECEIVED';
 
   // En cours de livraison / Distribution
   if (str.includes('En cours de livraison') || str.includes('Distribution') || str.includes('DISTRIBUTION')) return 'DISTRIBUTION';

@@ -3,6 +3,7 @@ import { Sidebar } from './components/Sidebar';
 import { DashboardTab } from './components/DashboardTab';
 import { LeadsTab } from './components/LeadsTab';
 import { OrdersTab } from './components/OrdersTab';
+import { ReturnsTab } from './components/ReturnsTab';
 import { ProductsTab } from './components/ProductsTab';
 import { CrmTab } from './components/CrmTab';
 import { InventoryTab } from './components/InventoryTab';
@@ -456,6 +457,20 @@ export function App() {
     }
   };
 
+  const handleConfirmReturnReceived = async (orderId) => {
+    try {
+      const res = await api.confirmReturnReceived(orderId);
+      if (res.success) {
+        showToast('success', '📦 Retour confirmé "Reçu par client" ➜ Stock Restant mis à jour & statut verrouillé 🔒');
+        loadAllData();
+      } else {
+        showToast('error', res.message || 'Erreur lors de la confirmation');
+      }
+    } catch (e) {
+      showToast('error', 'Erreur connexion serveur');
+    }
+  };
+
   // Handlers for Team
   const handleAddTeamMember = async (memberData) => {
     try {
@@ -612,6 +627,16 @@ export function App() {
             sendingMaberr={sendingMaberr}
             syncing={syncing}
             currentUser={currentUser}
+          />
+        )}
+
+        {currentTab === 'returns' && (
+          <ReturnsTab
+            orders={orders}
+            onConfirmReturnReceived={handleConfirmReturnReceived}
+            onSyncOrder={handleSyncOrder}
+            onAddBlacklist={(entry) => api.addToBlacklist(entry)}
+            onShowToast={showToast}
           />
         )}
 

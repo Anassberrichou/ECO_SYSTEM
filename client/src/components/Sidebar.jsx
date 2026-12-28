@@ -19,7 +19,8 @@ import {
   Menu,
   X,
   ChevronRight,
-  Zap
+  Zap,
+  RotateCcw
 } from 'lucide-react';
 
 export function Sidebar({
@@ -39,6 +40,7 @@ export function Sidebar({
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, adminOnly: true },
     { id: 'leads', label: 'Leads', icon: Users, badge: stats?.kpis?.totalLeads },
     { id: 'orders', label: 'Commandes', icon: PackageCheck, badge: stats?.kpis?.totalOrders },
+    { id: 'returns', label: 'Retours', icon: RotateCcw, badge: stats?.kpis?.returnedOrders || undefined },
     { id: 'products', label: 'Produits', icon: Tag, badge: stats?.productsStats?.produitsActifs ?? 4 },
     { id: 'crm', label: 'Clients CRM', icon: Heart },
     {

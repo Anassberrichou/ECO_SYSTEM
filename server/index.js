@@ -722,11 +722,54 @@ app.post('/api/orders/bulk-send-maberr', async (req, res) => {
   }
 });
 
+// Helper: check if an order's status has been manually locked (e.g. confirmed "Reçu par client")
+function isOrderStatusLocked(order) {
+  return Array.isArray(order?.trackingHistory) && order.trackingHistory.some(h => h && h.locked === true);
+}
+
+// Confirm physical return receipt ("Reçu par client") and lock status permanently
+app.post('/api/orders/:id/confirm-return-received', requireAuth, (req, res) => {
+  try {
+    const order = db.getOrderById(req.params.id);
+    if (!order) return res.status(404).json({ success: false, message: 'Commande introuvable.' });
+
+    const now = new Date().toISOString();
+    const history = Array.isArray(order.trackingHistory) ? [...order.trackingHistory] : [];
+    history.push({
+      status: 'RECU_PAR_CLIENT',
+      label: 'Reçu par client',
+      date: now,
+      locked: true,
+      source: 'manual_confirm',
+      by: req.user?.username || 'admin'
+    });
+
+    const updated = db.updateOrder(order.id, {
+      statut: 'RECU_PAR_CLIENT',
+      statutLabel: 'Reçu par client',
+      lastSync: now,
+      trackingHistory: history
+    });
+
+    db.logAction(
+      'RETURN_CONFIRMED_LOCKED',
+      `Retour confirmé "Reçu par client" & verrouillé 🔒 (${order.codeSuivi || order.id}) par ${req.user?.username || 'admin'}`
+    );
+
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // Sync single order tracking with its carrier (Maberr or Forcelog)
 app.post('/api/orders/:id/sync', async (req, res) => {
   try {
     const order = db.getOrderById(req.params.id);
     if (!order) return res.status(404).json({ success: false, message: "Commande introuvable" });
+    if (isOrderStatusLocked(order)) {
+      return res.json({ success: true, locked: true, message: 'Statut verrouillé (Reçu par client).', data: order });
+    }
 
     const settings = db.getSettings();
     const carrier = (order.transporteur || 'maberr').toLowerCase();
@@ -1290,6 +1333,10 @@ app.post('/api/webhooks/maberr', async (req, res) => {
       console.log(`⚠️ [Maberr Webhook] Commande introuvable pour code: ${codeSuivi}`);
       return res.status(200).json({ success: true, found: false, codeSuivi });
     }
+    if (isOrderStatusLocked(order)) {
+      console.log(`🔒 [Maberr Webhook] Ignoré (statut verrouillé Reçu par client): ${codeSuivi}`);
+      return res.status(200).json({ success: true, locked: true, updated: false, codeSuivi });
+    }
 
     const normalized = normalizeMaberrStatus(rawStatus);
     const isTechCode = /^[A-Z0-9_]+$/.test(rawStatus);
@@ -1349,6 +1396,10 @@ app.post('/api/webhooks/forcelog', async (req, res) => {
     if (!order) {
       console.log(`⚠️ [Forcelog Webhook] Commande introuvable pour code: ${codeSuivi}`);
       return res.status(200).json({ success: true, found: false, codeSuivi });
+    }
+    if (isOrderStatusLocked(order)) {
+      console.log(`🔒 [Forcelog Webhook] Ignoré (statut verrouillé Reçu par client): ${codeSuivi}`);
+      return res.status(200).json({ success: true, locked: true, updated: false, codeSuivi });
     }
 
     const normalized = normalizeMaberrStatus(rawStatus);

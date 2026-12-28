@@ -168,6 +168,7 @@ class ForcelogService {
 
     for (const order of orders) {
       if (!order.codeSuivi || !order.maberrSent || String(order.codeSuivi).startsWith('HIST-')) continue;
+      if (Array.isArray(order.trackingHistory) && order.trackingHistory.some(h => h && h.locked === true)) continue;
 
       const current = String(order.statut || '');
       const label = String(order.statutLabel || '');

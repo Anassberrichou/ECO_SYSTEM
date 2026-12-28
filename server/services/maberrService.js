@@ -177,6 +177,7 @@ class MaberrService {
 
     for (const order of orders) {
       if (!order.codeSuivi || String(order.codeSuivi).startsWith('HIST-')) continue;
+      if (Array.isArray(order.trackingHistory) && order.trackingHistory.some(h => h && h.locked === true)) continue;
 
       // Skip final status orders
       const current = String(order.statut || '');
