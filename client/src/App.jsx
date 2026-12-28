@@ -25,16 +25,96 @@ import { TopHeader } from './components/TopHeader';
 
 import * as api from './api';
 
+const TAB_TO_PATH = {
+  dashboard: '/dashboard',
+  leads: '/leads',
+  orders: '/commandes',
+  returns: '/retours',
+  products: '/produits',
+  crm: '/clients',
+  inventory: '/inventaire',
+  finance: '/finances',
+  media: '/media',
+  team: '/equipe',
+  settings: '/parametres',
+};
+
+const PATH_TO_TAB = {
+  '/dashboard': 'dashboard',
+  '/leads': 'leads',
+  '/commandes': 'orders',
+  '/orders': 'orders',
+  '/retours': 'returns',
+  '/returns': 'returns',
+  '/produits': 'products',
+  '/products': 'products',
+  '/clients': 'crm',
+  '/crm': 'crm',
+  '/inventaire': 'inventory',
+  '/inventory': 'inventory',
+  '/finances': 'finance',
+  '/finance': 'finance',
+  '/media': 'media',
+  '/equipe': 'team',
+  '/team': 'team',
+  '/parametres': 'settings',
+  '/settings': 'settings',
+};
+
+function getTabFromPathname(pathname) {
+  const clean = String(pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+  return PATH_TO_TAB[clean] || null;
+}
+
 export function App() {
   const [currentUser, setCurrentUser] = useState(() => api.getStoredUser());
   const [authChecking, setAuthChecking] = useState(true);
 
-  const [activeTab, setActiveTab] = useState(() => {
-    if (typeof window !== 'undefined' && window.location.pathname.includes('/products')) {
-      return 'products';
+  const [activeTab, setActiveTabState] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return getTabFromPathname(window.location.pathname) || 'dashboard';
     }
     return 'dashboard';
   });
+
+  const setActiveTab = (tab) => {
+    setActiveTabState(tab);
+    if (typeof window !== 'undefined') {
+      const targetPath = TAB_TO_PATH[tab] || '/dashboard';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({ tab }, '', targetPath);
+      }
+    }
+  };
+
+  // Sync URL with browser Back/Forward buttons
+  useEffect(() => {
+    const onPopState = () => {
+      const tab = getTabFromPathname(window.location.pathname);
+      if (tab) setActiveTabState(tab);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Keep URL synced with auth state (/login when logged out, /tab when logged in)
+  useEffect(() => {
+    if (authChecking || typeof window === 'undefined') return;
+    if (!currentUser) {
+      if (window.location.pathname !== '/login') {
+        window.history.replaceState({}, '', '/login');
+      }
+      return;
+    }
+    const isAdmin = currentUser.role === 'admin';
+    const effectiveTab = !isAdmin && ['dashboard', 'finance', 'team', 'settings', 'media'].includes(activeTab)
+      ? 'leads'
+      : activeTab;
+    const expectedPath = TAB_TO_PATH[effectiveTab] || (isAdmin ? '/dashboard' : '/leads');
+    if (window.location.pathname === '/' || window.location.pathname === '/login' || window.location.pathname !== expectedPath) {
+      window.history.replaceState({ tab: effectiveTab }, '', expectedPath);
+    }
+  }, [authChecking, currentUser, activeTab]);
 
   // Core Data
   const [stats, setStats] = useState(null);

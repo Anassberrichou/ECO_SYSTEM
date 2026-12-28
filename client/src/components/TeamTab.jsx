@@ -116,7 +116,7 @@ export function TeamTab({ team = [], stats, onDeleteMember, onOpenNewAgentModal,
   };
 
   const handleCopyAccess = (u) => {
-    const url = window.location.origin;
+    const url = `${window.location.origin}/login`;
     const codeLine = u.adminVisibleCode ? `\nCode: ${u.adminVisibleCode}` : '';
     const text = `Accès Système COD:\nLien: ${url}\nLogin: ${u.username}${codeLine}`;
     navigator.clipboard.writeText(text);
