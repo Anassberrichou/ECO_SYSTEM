@@ -27,6 +27,7 @@ export function Sidebar({
   activeTab,
   setActiveTab,
   stats,
+  stuckReturnsCount = 0,
   onSyncAll,
   syncing,
   onOpenImportModal,
@@ -40,7 +41,13 @@ export function Sidebar({
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, adminOnly: true },
     { id: 'leads', label: 'Leads', icon: Users, badge: stats?.kpis?.totalLeads },
     { id: 'orders', label: 'Commandes', icon: PackageCheck, badge: stats?.kpis?.totalOrders },
-    { id: 'returns', label: 'Retours', icon: RotateCcw, badge: stats?.kpis?.returnedOrders || undefined },
+    {
+      id: 'returns',
+      label: 'Retours',
+      icon: RotateCcw,
+      badge: stuckReturnsCount > 0 ? undefined : (stats?.kpis?.returnedOrders || undefined),
+      alertBadge: stuckReturnsCount > 0 ? stuckReturnsCount : null
+    },
     { id: 'products', label: 'Produits', icon: Tag, badge: stats?.productsStats?.produitsActifs ?? 4 },
     { id: 'crm', label: 'Clients CRM', icon: Heart },
     {

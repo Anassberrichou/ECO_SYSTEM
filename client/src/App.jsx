@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { DashboardTab } from './components/DashboardTab';
 import { LeadsTab } from './components/LeadsTab';
@@ -64,6 +64,56 @@ export function App() {
 
   // Toast
   const [toast, setToast] = useState(null);
+  const stuckAlertShownRef = useRef(false);
+
+  // Detect parcels stuck in RETURN_REQUESTED / Demande de retour for more than 3 days
+  const stuckReturnRequested = useMemo(() => {
+    const now = Date.now();
+    const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
+    const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+
+    return (orders || [])
+      .filter((o) => {
+        const code = String(o.statut || '').toUpperCase();
+        const lbl = norm(`${o.statut || ''} ${o.statutLabel || ''}`);
+        const isReq = code === 'RETURN_REQUESTED' || code === 'CLSMM' || lbl.includes('return_requested') || lbl.includes('demande de retour');
+        if (!isReq) return false;
+
+        const hist = Array.isArray(o.trackingHistory) ? o.trackingHistory : [];
+        const reqStep = hist.find((h) => {
+          const hs = String(h?.status || '').toUpperCase();
+          const hl = norm(`${h?.status || ''} ${h?.label || ''}`);
+          return hs === 'RETURN_REQUESTED' || hs === 'CLSMM' || hl.includes('return_requested') || hl.includes('demande de retour');
+        });
+        const refDate = reqStep?.date || reqStep?.timestamp || o.lastSync || o.date || o.createdAt;
+        if (!refDate) return false;
+        const t = new Date(refDate).getTime();
+        if (isNaN(t)) return false;
+        return now - t >= THREE_DAYS_MS;
+      })
+      .map((o) => {
+        const hist = Array.isArray(o.trackingHistory) ? o.trackingHistory : [];
+        const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+        const reqStep = hist.find((h) => {
+          const hs = String(h?.status || '').toUpperCase();
+          const hl = norm(`${h?.status || ''} ${h?.label || ''}`);
+          return hs === 'RETURN_REQUESTED' || hs === 'CLSMM' || hl.includes('return_requested') || hl.includes('demande de retour');
+        });
+        const refDate = reqStep?.date || reqStep?.timestamp || o.lastSync || o.date || o.createdAt;
+        const days = Math.floor((now - new Date(refDate).getTime()) / (1000 * 60 * 60 * 24));
+        return { ...o, stuckDays: days };
+      });
+  }, [orders]);
+
+  useEffect(() => {
+    if (currentUser && stuckReturnRequested.length > 0 && !stuckAlertShownRef.current) {
+      stuckAlertShownRef.current = true;
+      showToast(
+        'error',
+        `🚨 Alerte Retour : ${stuckReturnRequested.length} colis en RETURN_REQUESTED depuis plus de 3 jours !`
+      );
+    }
+  }, [currentUser, stuckReturnRequested.length]);
 
   const showToast = (type, message) => {
     setToast({ type, message });
@@ -563,6 +613,7 @@ export function App() {
         activeTab={currentTab}
         setActiveTab={setActiveTab}
         stats={stats}
+        stuckReturnsCount={stuckReturnRequested.length}
         onSyncAll={handleSyncAllMaberr}
         syncing={syncing}
         onOpenImportModal={() => setIsImportModalOpen(true)}
@@ -581,6 +632,8 @@ export function App() {
           onSyncAll={handleSyncAllMaberr}
           syncing={syncing}
           stats={stats}
+          stuckReturnRequested={stuckReturnRequested}
+          onNavigate={(tab) => setActiveTab(tab)}
         />
 
         <div className="px-4 sm:px-6 lg:px-8">

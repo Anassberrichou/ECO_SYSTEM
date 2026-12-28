@@ -24,7 +24,9 @@ export function TopHeader({
   onOpenImportModal,
   onSyncAll,
   syncing,
-  stats
+  stats,
+  stuckReturnRequested = [],
+  onNavigate
 }) {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -35,7 +37,8 @@ export function TopHeader({
   const tabMetadata = {
     dashboard: { title: "Tableau de Bord", subtitle: "Vue d'ensemble de vos performances e-commerce COD" },
     leads: { title: "Gestion des Leads", subtitle: "Confirmation téléphonique & relances WhatsApp" },
-    orders: { title: "Expéditions & Maberr", subtitle: "Suivi en direct des 39 statuts transporteur" },
+    orders: { title: "Expéditions & Livraisons", subtitle: "Suivi en direct Maberr Express & Forcelog" },
+    returns: { title: "Gestion des Retours", subtitle: "Suivi des retours, alertes > 3j et réception en stock" },
     products: { title: "Catalogue Produits", subtitle: "Gestion des variantes, stock et prix de vente" },
     crm: { title: "Relations Clients (CRM)", subtitle: "Historique d'achat, score fidélité et segmentation" },
     inventory: { title: "Gestion des Stocks", subtitle: "Niveaux d'alerte et valorisation de l'inventaire" },
@@ -53,6 +56,8 @@ export function TopHeader({
   // Quick notification items
   const lowStockCount = stats?.lowStockItems?.length || 0;
   const unsentOrders = stats?.kpis?.waitingShipment || 0;
+  const stuckReturnsCount = stuckReturnRequested.length;
+  const totalAlerts = (stuckReturnsCount > 0 ? 1 : 0) + (lowStockCount > 0 ? 1 : 0) + (unsentOrders > 0 ? 1 : 0);
 
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 py-3.5 mb-6 transition-all shadow-xs">
@@ -65,7 +70,7 @@ export function TopHeader({
             </h1>
             <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200/60">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              Live Maberr Sync
+              Live Sync
             </span>
           </div>
           <p className="text-xs text-slate-500 truncate hidden md:block mt-0.5">
@@ -83,7 +88,7 @@ export function TopHeader({
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin text-rose-600' : 'text-slate-500'}`} />
-            <span className="hidden lg:inline">{syncing ? 'Syncing...' : 'Sync Maberr'}</span>
+            <span className="hidden lg:inline">{syncing ? 'Syncing...' : 'Sync Livraison'}</span>
           </button>
 
           {/* New Order Quick CTA */}
@@ -107,10 +112,10 @@ export function TopHeader({
               className="relative p-2 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
             >
               <Bell className="w-4 h-4" />
-              {(lowStockCount > 0 || unsentOrders > 0) && (
+              {totalAlerts > 0 && (
                 <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-600 animate-ping" />
               )}
-              {(lowStockCount > 0 || unsentOrders > 0) && (
+              {totalAlerts > 0 && (
                 <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-600" />
               )}
             </button>
@@ -122,10 +127,30 @@ export function TopHeader({
                     Notifications
                   </h4>
                   <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full font-bold">
-                    {(lowStockCount > 0 ? 1 : 0) + (unsentOrders > 0 ? 1 : 0)} alertes
+                    {totalAlerts} alerte{totalAlerts > 1 ? 's' : ''}
                   </span>
                 </div>
                 <div className="space-y-2 mt-3 text-xs">
+                  {stuckReturnsCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNotifications(false);
+                        onNavigate?.('returns');
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-900 flex items-start gap-2 cursor-pointer transition-colors"
+                    >
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5 animate-pulse" />
+                      <div>
+                        <p className="font-black">🚨 {stuckReturnsCount} colis RETURN_REQUESTED (+3 jours)</p>
+                        <p className="text-[11px] text-rose-700 mt-0.5">
+                          {stuckReturnRequested.slice(0, 3).map(o => `${o.codeSuivi} (${o.stuckDays}j)`).join(', ')}
+                          {stuckReturnsCount > 3 ? ` +${stuckReturnsCount - 3} autres` : ''}
+                        </p>
+                      </div>
+                    </button>
+                  )}
+
                   {unsentOrders > 0 ? (
                     <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200/60 text-amber-900 flex items-start gap-2">
                       <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -150,7 +175,7 @@ export function TopHeader({
                     </div>
                   ) : null}
 
-                  {unsentOrders === 0 && lowStockCount === 0 && (
+                  {totalAlerts === 0 && (
                     <div className="py-6 text-center text-slate-400">
                       <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto mb-1.5 opacity-80" />
                       <p className="font-medium text-xs">Tout est synchronisé !</p>

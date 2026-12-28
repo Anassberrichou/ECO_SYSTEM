@@ -163,12 +163,17 @@ export function ReturnsTab({
   const returnOrders = useMemo(() => {
     return orders
       .filter(isReturnOrder)
-      .map(o => ({
-        ...o,
-        _ret: extractReturnDates(o),
-        _isFinalRecu: isFinalRecuParClient(o),
-        _isExpedierClient: isExpedierVersClient(o)
-      }))
+      .map(o => {
+        const ret = extractReturnDates(o);
+        const isReq = isDemandeRetourStep(o.statut, o.statutLabel);
+        return {
+          ...o,
+          _ret: ret,
+          _isFinalRecu: isFinalRecuParClient(o),
+          _isExpedierClient: isExpedierVersClient(o),
+          _isStuckRequested3d: isReq && !isFinalRecuParClient(o) && ret.daysWaiting >= 3
+        };
+      })
       .sort((a, b) => parseDateOrCreatedAtToTime(b) - parseDateOrCreatedAtToTime(a));
   }, [orders]);
 
@@ -190,6 +195,7 @@ export function ReturnsTab({
     const receivedCount = returnOrders.filter(o => o._isFinalRecu).length;
     const pendingReceiveCount = totalReturns - receivedCount;
     const expedierClientCount = returnOrders.filter(o => o._isExpedierClient && !o._isFinalRecu).length;
+    const stuckRequested3dCount = returnOrders.filter(o => o._isStuckRequested3d).length;
     const delayedCount = returnOrders.filter(o => !o._isFinalRecu && o._ret.daysWaiting >= 5).length;
     const totalAmount = returnOrders.reduce((s, o) => s + (Number(o.prix) || 0), 0);
     const returnRate = totalAllOrders > 0 ? Math.round((totalReturns / totalAllOrders) * 100) : 0;
@@ -218,6 +224,7 @@ export function ReturnsTab({
       receivedCount,
       pendingReceiveCount,
       expedierClientCount,
+      stuckRequested3dCount,
       delayedCount,
       totalAmount,
       returnRate,
@@ -237,6 +244,7 @@ export function ReturnsTab({
       const lbl = normStr(`${o.statut || ''} ${o.statutLabel || ''}`);
 
       if (statusFilter === 'PENDING' && o._isFinalRecu) return false;
+      if (statusFilter === 'STUCK_REQ_3D' && !o._isStuckRequested3d) return false;
       if (statusFilter === 'EXPEDIER_CLIENT' && !o._isExpedierClient) return false;
       if (statusFilter === 'DEMANDE' && !isDemandeRetourStep(o.statut, o.statutLabel)) return false;
       if (statusFilter === 'EN_COURS' && !(code === 'EN_COURS_RETOUR' || lbl.includes('en cours de retour'))) return false;
@@ -329,6 +337,32 @@ export function ReturnsTab({
           </button>
         )}
       </div>
+
+      {/* Urgent Alert Banner: RETURN_REQUESTED > 3 days */}
+      {kpis.stuckRequested3dCount > 0 && (
+        <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0 animate-pulse">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-black text-rose-900">
+                🚨 ALERTE : {kpis.stuckRequested3dCount} colis bloqué{kpis.stuckRequested3dCount > 1 ? 's' : ''} en RETURN_REQUESTED depuis plus de 3 jours !
+              </h3>
+              <p className="text-xs text-rose-700 mt-0.5">
+                Vérifiez avec la société de livraison (Maberr / Forcelog) pour éviter la perte de ces colis.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('STUCK_REQ_3D')}
+            className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shrink-0 shadow-sm cursor-pointer"
+          >
+            Voir les {kpis.stuckRequested3dCount} colis bloqués
+          </button>
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
@@ -457,6 +491,7 @@ export function ReturnsTab({
           {[
             { id: 'ALL', label: `Tous (${returnOrders.length})` },
             { id: 'PENDING', label: `⏳ À recevoir (${kpis.pendingReceiveCount})` },
+            { id: 'STUCK_REQ_3D', label: `🚨 RETURN_REQUESTED +3j (${kpis.stuckRequested3dCount})` },
             { id: 'EXPEDIER_CLIENT', label: `📤 Expédier vers client (${kpis.expedierClientCount})` },
             { id: 'DEMANDE', label: '🔄 Demande de retour' },
             { id: 'EN_COURS', label: '🚚 En cours de retour' },
@@ -511,7 +546,11 @@ export function ReturnsTab({
                     <tr
                       key={order.id}
                       className={`hover:bg-slate-50/80 transition-colors ${
-                        order._isExpedierClient && !order._isFinalRecu ? 'bg-amber-50/40' : ''
+                        order._isStuckRequested3d
+                          ? 'bg-rose-50/70'
+                          : order._isExpedierClient && !order._isFinalRecu
+                          ? 'bg-amber-50/40'
+                          : ''
                       }`}
                     >
                       {/* Code + Carrier */}
@@ -552,7 +591,12 @@ export function ReturnsTab({
                                 <Lock className="w-2.5 h-2.5" /> Verrouillé
                               </span>
                             )}
-                            {!order._isFinalRecu && daysWaiting >= 5 && (
+                            {order._isStuckRequested3d && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black animate-pulse">
+                                <AlertTriangle className="w-2.5 h-2.5" /> Bloqué {daysWaiting}j (+3j)
+                              </span>
+                            )}
+                            {!order._isStuckRequested3d && !order._isFinalRecu && daysWaiting >= 5 && (
                               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[9px] font-black">
                                 <AlertTriangle className="w-2.5 h-2.5" /> {daysWaiting}j dehors
                               </span>
