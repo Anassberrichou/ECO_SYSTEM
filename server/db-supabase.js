@@ -1067,8 +1067,15 @@ class SupabaseDatabase {
   }
 
   getUserByUsername(username) {
-    const target = String(username || '').trim().toLowerCase();
-    return this.data.users.find(u => String(u.username || '').trim().toLowerCase() === target) || null;
+    const raw = String(username || '').trim().toLowerCase();
+    if (!raw) return null;
+    const noSpaces = raw.replace(/\s+/g, '');
+    return (
+      this.data.users.find(u => String(u.username || '').trim().toLowerCase() === raw) ||
+      this.data.users.find(u => String(u.username || '').trim().toLowerCase() === noSpaces) ||
+      this.data.users.find(u => String(u.nom || '').trim().toLowerCase() === raw) ||
+      null
+    );
   }
 
   authenticate(username, password) {
