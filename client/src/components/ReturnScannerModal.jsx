@@ -139,10 +139,11 @@ export function ReturnScannerModal({ isOpen, onClose, onScanSuccess }) {
           id: res.order?.id || `${code}_${now}`,
           orderId: res.order?.id,
           code: res.code || code,
-          produit: res.order?.marchandise || '—',
-          variante: res.order?.variante || 'Standard',
+          produit: res.restoredProduit || res.order?.marchandise || '—',
+          variante: res.restoredVariante || res.order?.variante || 'Standard',
           qty: res.qty || 1,
           client: res.order?.destinataire || '',
+          isExchange: Boolean(res.isExchange),
           time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
         };
         setLastResult({ type: 'success', message: res.message, item });

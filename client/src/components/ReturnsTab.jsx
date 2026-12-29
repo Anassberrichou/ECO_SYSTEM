@@ -55,7 +55,31 @@ function isRecuClientDateTrigger(status, label) {
   );
 }
 
+function normPhoneNum(p) {
+  let d = String(p || '').replace(/\D/g, '');
+  if (d.startsWith('00212')) d = d.slice(5);
+  else if (d.startsWith('212') && d.length >= 12) d = d.slice(3);
+  if (d.length === 9 && /^[5-7]/.test(d)) d = '0' + d;
+  return d;
+}
+
+function isDeliveredStatus(order) {
+  const code = String(order?.statut || '').toUpperCase();
+  const n = normStr(`${order?.statut || ''} ${order?.statutLabel || ''}`);
+  return code === 'DELIVERED' || n.includes('livre');
+}
+
+function isExchangeReceived(order) {
+  const hist = Array.isArray(order?.trackingHistory) ? order.trackingHistory : [];
+  return hist.some(h => h && h.source === 'exchange_received');
+}
+
+function isDeliveredExchange(order) {
+  return Boolean(order?.echange) && (isDeliveredStatus(order) || isExchangeReceived(order));
+}
+
 function isFinalRecuParClient(order) {
+  if (isDeliveredExchange(order)) return isExchangeReceived(order);
   const code = String(order.statut || '').toUpperCase();
   const n = normStr(`${order.statut || ''} ${order.statutLabel || ''}`);
   return code === 'RECU_PAR_CLIENT' || n.includes('recu par client');
@@ -69,6 +93,7 @@ function isExpedierVersClient(order) {
 
 function isReturnOrder(order) {
   if (!order) return false;
+  if (isDeliveredExchange(order)) return true;
   const code = String(order.statut || '').toUpperCase();
   const n = normStr(`${order.statut || ''} ${order.statutLabel || ''}`);
   const returnCodes = new Set([
@@ -149,6 +174,7 @@ function extractReturnDates(order) {
 export function ReturnsTab({
   orders = [],
   onConfirmReturnReceived,
+  onConfirmExchangeReceived,
   onUndoReturnScan,
   onRefreshData,
   onSyncOrder,
@@ -167,16 +193,32 @@ export function ReturnsTab({
   const [customEnd, setCustomEnd] = useState('');
   const [confirmingId, setConfirmingId] = useState(null);
 
-  // Enrich all return orders with dates & lock state
+  // Enrich all return & delivered-exchange orders with dates, lock state & phone-matched original order
   const returnOrders = useMemo(() => {
+    const findOriginalDelivered = (exOrder) => {
+      const phone = normPhoneNum(exOrder.telephone);
+      if (!phone) return null;
+      const exTime = parseDateOrCreatedAtToTime(exOrder);
+      const matches = orders.filter(
+        o => o.id !== exOrder.id && !o.echange && normPhoneNum(o.telephone) === phone && isDeliveredStatus(o)
+      );
+      if (matches.length === 0) return null;
+      matches.sort((a, b) => parseDateOrCreatedAtToTime(b) - parseDateOrCreatedAtToTime(a));
+      return matches.find(m => parseDateOrCreatedAtToTime(m) <= exTime) || matches[0];
+    };
+
     return orders
       .filter(isReturnOrder)
       .map(o => {
         const ret = extractReturnDates(o);
         const isReq = isDemandeRetourStep(o.statut, o.statutLabel);
+        const isEx = isDeliveredExchange(o);
+        const exOrig = isEx ? findOriginalDelivered(o) : null;
         return {
           ...o,
           _ret: ret,
+          _isExchange: isEx,
+          _exchangeOrig: exOrig,
           _isFinalRecu: isFinalRecuParClient(o),
           _isExpedierClient: isExpedierVersClient(o),
           _isStuckRequested3d: isReq && !isFinalRecuParClient(o) && ret.daysWaiting >= 3
@@ -202,7 +244,7 @@ export function ReturnsTab({
     for (const o of orders || []) {
       const hist = Array.isArray(o.trackingHistory) ? o.trackingHistory : [];
       const scanStep = [...hist].reverse().find(
-        h => h && (h.source === 'return_scan' || h.source === 'manual_confirm')
+        h => h && (h.source === 'return_scan' || h.source === 'manual_confirm' || h.source === 'exchange_received')
       );
       if (!scanStep) continue;
       const rawDate = scanStep.date || o.lastSync || o.date || o.createdAt;
@@ -220,9 +262,10 @@ export function ReturnsTab({
           items: []
         };
       }
-      const qty = Math.max(1, Number(o.quantite) || 1);
-      const prod = (o.marchandise || 'Produit').trim().toUpperCase();
-      const rawVar = (o.variante || 'Standard').trim();
+      const isExStep = scanStep.source === 'exchange_received';
+      const qty = Math.max(1, Number(isExStep ? scanStep.restoredQty : o.quantite) || 1);
+      const prod = String((isExStep ? scanStep.restoredProduit : o.marchandise) || 'Produit').trim().toUpperCase();
+      const rawVar = String((isExStep ? scanStep.restoredVariante : o.variante) || 'Standard').trim();
       byDay[dayKey].totalParcels += 1;
       byDay[dayKey].totalPieces += qty;
 
@@ -276,6 +319,7 @@ export function ReturnsTab({
     const receivedCount = returnOrders.filter(o => o._isFinalRecu).length;
     const pendingReceiveCount = totalReturns - receivedCount;
     const expedierClientCount = returnOrders.filter(o => o._isExpedierClient && !o._isFinalRecu).length;
+    const exchangesPendingCount = returnOrders.filter(o => o._isExchange && !o._isFinalRecu).length;
     const stuckRequested3dCount = returnOrders.filter(o => o._isStuckRequested3d).length;
     const delayedCount = returnOrders.filter(o => !o._isFinalRecu && o._ret.daysWaiting >= 5).length;
     const totalAmount = returnOrders.reduce((s, o) => s + (Number(o.prix) || 0), 0);
@@ -305,6 +349,7 @@ export function ReturnsTab({
       receivedCount,
       pendingReceiveCount,
       expedierClientCount,
+      exchangesPendingCount,
       stuckRequested3dCount,
       delayedCount,
       totalAmount,
@@ -325,6 +370,7 @@ export function ReturnsTab({
       const lbl = normStr(`${o.statut || ''} ${o.statutLabel || ''}`);
 
       if (statusFilter === 'PENDING' && o._isFinalRecu) return false;
+      if (statusFilter === 'EXCHANGE' && !o._isExchange) return false;
       if (statusFilter === 'STUCK_REQ_3D' && !o._isStuckRequested3d) return false;
       if (statusFilter === 'EXPEDIER_CLIENT' && !o._isExpedierClient) return false;
       if (statusFilter === 'DEMANDE' && !isDemandeRetourStep(o.statut, o.statutLabel)) return false;
@@ -358,6 +404,27 @@ export function ReturnsTab({
   }, [returnOrders, carrierFilter, productFilter, statusFilter, searchTerm, dateFilter, exactDate, customStart, customEnd]);
 
   const handleConfirm = async (order) => {
+    if (order._isExchange) {
+      const defProd = order._exchangeOrig?.marchandise || order.marchandise || '';
+      const defVar = order._exchangeOrig?.variante || order.variante || '';
+      const inputVar = window.prompt(
+        `🔄 ÉCHANGE ${order.codeSuivi} (${order.destinataire})\n\nConfirmez l'ANCIENNE variante retournée par le client (qui va entrer dans Stock Restant) :\nProduit : ${defProd}${order._exchangeOrig ? ` (détecté depuis ${order._exchangeOrig.codeSuivi})` : ''}`,
+        defVar
+      );
+      if (inputVar === null) return;
+      setConfirmingId(order.id);
+      try {
+        await onConfirmExchangeReceived?.(order.id, {
+          produit: defProd,
+          variante: inputVar.trim() || defVar,
+          quantite: Number(order._exchangeOrig?.quantite || order.quantite) || 1
+        });
+      } finally {
+        setConfirmingId(null);
+      }
+      return;
+    }
+
     const msg = `Confirmer la réception physique du colis ${order.codeSuivi || ''} (${order.marchandise || ''} ${order.variante || ''}) ?\n\n• Le statut passera à "Reçu par client"\n• La pièce retournera automatiquement dans Stock Restant\n• Le statut sera VERROUILLÉ 🔒 (ne changera plus même si le transporteur renvoie une mise à jour).`;
     if (!window.confirm(msg)) return;
     setConfirmingId(order.id);
@@ -524,7 +591,7 @@ export function ReturnsTab({
                         </span>
                         <span className="text-slate-500">• {it.destinataire}</span>
                         <span className="text-[10px] text-slate-400">
-                          ({it.source === 'return_scan' ? '📷 Scan' : '✅ Manuel'} par {it.by})
+                          ({it.source === 'exchange_received' ? '🔄 Échange' : it.source === 'return_scan' ? '📷 Scan' : '✅ Manuel'} par {it.by})
                         </span>
                       </div>
 
@@ -705,6 +772,7 @@ export function ReturnsTab({
           {[
             { id: 'ALL', label: `Tous (${returnOrders.length})` },
             { id: 'PENDING', label: `⏳ À recevoir (${kpis.pendingReceiveCount})` },
+            { id: 'EXCHANGE', label: `🔄 Échanges (${kpis.exchangesPendingCount})` },
             { id: 'STUCK_REQ_3D', label: `🚨 RETURN_REQUESTED +3j (${kpis.stuckRequested3dCount})` },
             { id: 'EXPEDIER_CLIENT', label: `📤 Expédier vers client (${kpis.expedierClientCount})` },
             { id: 'DEMANDE', label: '🔄 Demande de retour' },
@@ -787,12 +855,24 @@ export function ReturnsTab({
                         <p className="text-[10px] text-slate-500">📍 {order.ville || '—'}</p>
                       </td>
 
-                      {/* Product + Price */}
+                      {/* Product + Price + Exchange Old Piece */}
                       <td className="py-3 px-3">
-                        <p className="font-bold text-slate-800">{order.marchandise || '—'}</p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="font-bold text-slate-800">{order.marchandise || '—'}</p>
+                          {order._isExchange && (
+                            <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 text-[9px] font-black uppercase">
+                              🔄 Échange
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-slate-500">
-                          {order.variante || 'Standard'} • x{order.quantite || 1} • <strong className="text-slate-800">{order.prix} DH</strong>
+                          {order._isExchange ? 'Envoyée: ' : ''}{order.variante || 'Standard'} • x{order.quantite || 1} • <strong className="text-slate-800">{order.prix} DH</strong>
                         </p>
+                        {order._isExchange && (
+                          <p className="text-[10px] font-bold text-violet-700 mt-0.5">
+                            ↩️ À récupérer : {order._exchangeOrig ? `${order._exchangeOrig.marchandise} (${order._exchangeOrig.variante || 'Standard'}) [${order._exchangeOrig.codeSuivi}]` : 'Ancienne pièce client'}
+                          </p>
+                        )}
                       </td>
 
                       {/* Status + Lock + Delay */}
@@ -859,7 +939,7 @@ export function ReturnsTab({
                               }`}
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>{confirmingId === order.id ? '...' : 'Reçu par client'}</span>
+                              <span>{confirmingId === order.id ? '...' : (order._isExchange ? 'Échange reçu' : 'Reçu par client')}</span>
                             </button>
                           )}
 
@@ -988,7 +1068,7 @@ export function ReturnsTab({
                       className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Reçu par client 🔒</span>
+                      <span>{order._isExchange ? 'Échange reçu 🔒' : 'Reçu par client 🔒'}</span>
                     </button>
                   )}
                 </div>

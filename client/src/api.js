@@ -223,6 +223,15 @@ export async function undoReturnScan(orderId) {
   return res.json();
 }
 
+export async function confirmExchangeReceived(orderId, payload = {}) {
+  const res = await authFetch(`${API_BASE}/returns/exchange/${orderId}/receive`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
 export async function sendOrderToMaberr(id) {
   const res = await authFetch(`${API_BASE}/orders/${id}/send-maberr`, { method: 'POST' });
   return res.json();

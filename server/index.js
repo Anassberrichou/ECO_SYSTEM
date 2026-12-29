@@ -810,6 +810,104 @@ app.post('/api/orders/:id/confirm-return-received', requireAuth, (req, res) => {
   }
 });
 
+// Helper: normalize Moroccan phone for matching original delivered order on an Exchange
+function normPhoneForMatch(p) {
+  let d = String(p || '').replace(/\D/g, '');
+  if (d.startsWith('00212')) d = d.slice(5);
+  else if (d.startsWith('212') && d.length >= 12) d = d.slice(3);
+  if (d.length === 9 && /^[5-7]/.test(d)) d = '0' + d;
+  return d;
+}
+
+function findOriginalOrderForExchange(exchangeOrder, allOrders) {
+  const phone = normPhoneForMatch(exchangeOrder?.telephone);
+  if (!phone) return null;
+  const exTime = new Date(exchangeOrder.createdAt || exchangeOrder.date || Date.now()).getTime();
+  const candidates = (allOrders || []).filter(o => {
+    if (!o || o.id === exchangeOrder.id || o.echange) return false;
+    if (normPhoneForMatch(o.telephone) !== phone) return false;
+    const st = String(o.statut || '').toUpperCase();
+    const lbl = String(o.statutLabel || '').toLowerCase();
+    return st.includes('DELIVERED') || lbl.includes('livré') || lbl.includes('livre');
+  });
+  if (candidates.length === 0) return null;
+  // Prefer most recent delivered order before this exchange
+  candidates.sort((a, b) => new Date(b.createdAt || b.date || 0).getTime() - new Date(a.createdAt || a.date || 0).getTime());
+  return candidates.find(c => new Date(c.createdAt || c.date || 0).getTime() <= exTime) || candidates[0];
+}
+
+// Confirm receipt of an exchanged OLD item ("Échange récupéré") -> add OLD variant back to Stock Restant
+app.post('/api/returns/exchange/:orderId/receive', requireAuth, (req, res) => {
+  try {
+    const order = db.getOrderById(req.params.orderId);
+    if (!order) return res.status(404).json({ success: false, message: 'Commande introuvable.' });
+
+    const history = Array.isArray(order.trackingHistory) ? [...order.trackingHistory] : [];
+    if (history.some(h => h && h.source === 'exchange_received')) {
+      return res.status(200).json({
+        success: false,
+        status: 'DUPLICATE',
+        message: `Échange déjà récupéré et remis en stock (${order.codeSuivi}) !`,
+        order
+      });
+    }
+
+    const orig = findOriginalOrderForExchange(order, db.getOrders());
+    const targetProd = String(req.body?.produit || orig?.marchandise || order.marchandise || '').trim();
+    const targetVar = String(req.body?.variante || orig?.variante || order.variante || '').trim();
+    const targetQty = Math.max(1, Number(req.body?.quantite || orig?.quantite || order.quantite) || 1);
+
+    let restoredInfo = { restoredCount: 0, items: [] };
+    if (typeof db.restoreInventoryForOrder === 'function') {
+      restoredInfo = db.restoreInventoryForOrder(
+        { marchandise: targetProd, variante: targetVar, quantite: targetQty },
+        1
+      );
+    }
+
+    const now = new Date().toISOString();
+    history.push({
+      status: 'EXCHANGE_RECEIVED',
+      label: 'Échange récupéré',
+      date: now,
+      locked: true,
+      stockRestored: true,
+      importedStockAdded: true,
+      restoredProduit: targetProd,
+      restoredVariante: targetVar,
+      restoredQty: targetQty,
+      originalOrderCode: orig?.codeSuivi || '',
+      source: 'exchange_received',
+      by: req.user?.username || 'admin'
+    });
+
+    const updated = db.updateOrder(order.id, {
+      lastSync: now,
+      trackingHistory: history
+    });
+
+    db.logAction(
+      'EXCHANGE_RECEIVED',
+      `🔄 Échange récupéré (${order.codeSuivi}): ancienne pièce ${targetProd} (${targetVar}) +${targetQty} remise en stock par ${req.user?.username || 'admin'}`
+    );
+
+    res.json({
+      success: true,
+      status: 'SCANNED',
+      isExchange: true,
+      code: order.codeSuivi,
+      qty: targetQty,
+      restoredProduit: targetProd,
+      restoredVariante: targetVar,
+      order: updated,
+      stockRestored: restoredInfo,
+      message: `✅ ÉCHANGE ${order.codeSuivi} — Ancienne pièce ${targetProd} (${targetVar || 'Standard'}) ➜ +${targetQty} Stock Restant`
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // Scan a returned parcel barcode/QR code -> confirm "Reçu par client", lock status, return to Stock Restant
 app.post('/api/returns/scan', requireAuth, (req, res) => {
   try {
@@ -857,7 +955,64 @@ app.post('/api/returns/scan', requireAuth, (req, res) => {
 
     const stUpper = String(order.statut || '').toUpperCase();
     const stLbl = String(order.statutLabel || '').toLowerCase();
-    if (stUpper === 'DELIVERED' || stLbl.includes('livré') || stLbl.includes('livre')) {
+    const isDelivered = stUpper === 'DELIVERED' || stLbl.includes('livré') || stLbl.includes('livre');
+
+    // Special case: Delivered EXCHANGE parcel -> scanning it receives the OLD exchanged pair back into Stock Restant!
+    if (isDelivered && order.echange) {
+      const orig = findOriginalOrderForExchange(order, orders);
+      const targetProd = String(orig?.marchandise || order.marchandise || '').trim();
+      const targetVar = String(orig?.variante || order.variante || '').trim();
+      const targetQty = Math.max(1, Number(orig?.quantite || order.quantite) || 1);
+
+      let restoredInfo = { restoredCount: 0, items: [] };
+      if (typeof db.restoreInventoryForOrder === 'function') {
+        restoredInfo = db.restoreInventoryForOrder(
+          { marchandise: targetProd, variante: targetVar, quantite: targetQty },
+          1
+        );
+      }
+
+      const now = new Date().toISOString();
+      history.push({
+        status: 'EXCHANGE_RECEIVED',
+        label: 'Échange récupéré',
+        date: now,
+        locked: true,
+        stockRestored: true,
+        importedStockAdded: true,
+        restoredProduit: targetProd,
+        restoredVariante: targetVar,
+        restoredQty: targetQty,
+        originalOrderCode: orig?.codeSuivi || '',
+        source: 'exchange_received',
+        by: req.user?.username || 'admin'
+      });
+
+      const updated = db.updateOrder(order.id, {
+        lastSync: now,
+        trackingHistory: history
+      });
+
+      db.logAction(
+        'EXCHANGE_SCANNED',
+        `📷 Scan Échange: ${order.codeSuivi} — ancienne pièce ${targetProd} (${targetVar}) +${targetQty} remise en stock par ${req.user?.username || 'admin'}`
+      );
+
+      return res.json({
+        success: true,
+        status: 'SCANNED',
+        isExchange: true,
+        code: order.codeSuivi,
+        qty: targetQty,
+        restoredProduit: targetProd,
+        restoredVariante: targetVar,
+        order: updated,
+        stockRestored: restoredInfo,
+        message: `✅ ÉCHANGE ${order.codeSuivi} — Ancienne pièce ${targetProd} (${targetVar || 'Standard'}) ➜ +${targetQty} Stock Restant`
+      });
+    }
+
+    if (isDelivered) {
       return res.status(400).json({
         success: false,
         status: 'ALREADY_DELIVERED',
@@ -922,12 +1077,35 @@ app.post('/api/returns/scan/:orderId/undo', requireAuth, (req, res) => {
     if (!order) return res.status(404).json({ success: false, message: 'Commande introuvable.' });
 
     const history = Array.isArray(order.trackingHistory) ? [...order.trackingHistory] : [];
-    const scanIdx = [...history].reverse().findIndex(h => h && (h.source === 'return_scan' || h.source === 'manual_confirm'));
+    const scanIdx = [...history].reverse().findIndex(
+      h => h && (h.source === 'return_scan' || h.source === 'manual_confirm' || h.source === 'exchange_received')
+    );
     if (scanIdx === -1) {
       return res.status(400).json({ success: false, message: 'Aucun scan à annuler pour cette commande.' });
     }
     const realIdx = history.length - 1 - scanIdx;
     const scanEntry = history[realIdx];
+
+    // Special undo for exchange_received: deduct the restored OLD item and keep order DELIVERED
+    if (scanEntry.source === 'exchange_received') {
+      if (typeof db.restoreInventoryForOrder === 'function') {
+        db.restoreInventoryForOrder(
+          {
+            marchandise: scanEntry.restoredProduit || order.marchandise,
+            variante: scanEntry.restoredVariante || order.variante,
+            quantite: scanEntry.restoredQty || order.quantite || 1
+          },
+          -1
+        );
+      }
+      history.splice(realIdx, 1);
+      const updated = db.updateOrder(order.id, {
+        lastSync: new Date().toISOString(),
+        trackingHistory: history
+      });
+      db.logAction('EXCHANGE_SCAN_UNDONE', `↩️ Annulation réception échange: ${order.codeSuivi} par ${req.user?.username || 'admin'}`);
+      return res.json({ success: true, data: updated, message: `Réception d'échange annulée pour ${order.codeSuivi}.` });
+    }
 
     // If imported stock was explicitly incremented on scan, subtract it back
     if (scanEntry.importedStockAdded && typeof db.restoreInventoryForOrder === 'function') {

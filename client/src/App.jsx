@@ -651,6 +651,20 @@ export function App() {
     }
   };
 
+  const handleConfirmExchangeReceived = async (orderId, payload) => {
+    try {
+      const res = await api.confirmExchangeReceived(orderId, payload);
+      if (res.success) {
+        showToast('success', res.message || '🔄 Échange récupéré ➜ Ancienne pièce remise en Stock Restant 🔒');
+        loadAllData();
+      } else {
+        showToast('error', res.message || "Erreur lors de la confirmation d'échange");
+      }
+    } catch (e) {
+      showToast('error', 'Erreur connexion serveur');
+    }
+  };
+
   const handleUndoReturnScan = async (orderId) => {
     try {
       const res = await api.undoReturnScan(orderId);
@@ -831,6 +845,7 @@ export function App() {
           <ReturnsTab
             orders={orders}
             onConfirmReturnReceived={handleConfirmReturnReceived}
+            onConfirmExchangeReceived={handleConfirmExchangeReceived}
             onUndoReturnScan={handleUndoReturnScan}
             onRefreshData={refreshLiveData}
             onSyncOrder={handleSyncOrder}
