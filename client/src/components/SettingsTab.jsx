@@ -29,7 +29,8 @@ import {
   fetchWebhookLogs,
   fetchWhatsAppStatus,
   connectWhatsApp,
-  disconnectWhatsApp
+  disconnectWhatsApp,
+  sendDailyWhatsAppReportNow
 } from '../api';
 import { HistoricalImportSection } from './HistoricalImportSection';
 
@@ -40,6 +41,7 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
   const [maberrTestResult, setMaberrTestResult] = useState(null);
   const [testingForcelog, setTestingForcelog] = useState(false);
   const [forcelogTestResult, setForcelogTestResult] = useState(null);
+  const [sendingDailyReport, setSendingDailyReport] = useState(false);
 
   // WhatsApp Gateway states
   const [waGatewayStatus, setWaGatewayStatus] = useState({ status: 'DISCONNECTED', qrCode: null, phoneNumber: null, connected: false });
@@ -345,7 +347,33 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
           }`}
         >
           <Truck className="w-3.5 h-3.5" />
-          <span>Maberr Express & WhatsApp Gratuit (0 DH)</span>
+          <span>🔴 Maberr Express</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('forcelog')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeSubTab === 'forcelog'
+              ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30'
+              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+          }`}
+        >
+          <Truck className="w-3.5 h-3.5" />
+          <span>🔵 Forcelog</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('whatsapp')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeSubTab === 'whatsapp'
+              ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
+              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+          }`}
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+          <span>💬 WhatsApp & Rapport 22h</span>
         </button>
 
         <button
@@ -586,161 +614,312 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
         </div>
       )}
 
-      {/* SUB-TAB 2: MABERR DELIVERY & WHATSAPP */}
+      {/* SUB-TAB 2: MABERR EXPRESS (DEDICATED) */}
       {activeSubTab === 'maberr' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Section 1: Maberr Delivery API */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
-              <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
-                <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center font-bold">
+        <div className="space-y-6 max-w-3xl">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center font-bold">
                   <Truck className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-900 text-sm">Connexion API Maberr Delivery</h3>
-                  <p className="text-[11px] text-slate-500">Expéditions et suivi de vos colis au Maroc</p>
+                  <h3 className="font-bold text-slate-900 text-sm">🔴 Paramètres Maberr Express</h3>
+                  <p className="text-[11px] text-slate-500">Token API, Webhook temps réel et synchronisation Maberr</p>
                 </div>
               </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold text-slate-500">Transporteur par défaut :</span>
+                <select
+                  value={formData.defaultTransporteur || 'maberr'}
+                  onChange={(e) => setFormData({ ...formData, defaultTransporteur: e.target.value })}
+                  className="px-2.5 py-1.5 text-xs font-bold rounded-xl border border-slate-200 bg-slate-50 focus:outline-none"
+                >
+                  <option value="maberr">🔴 Maberr</option>
+                  <option value="forcelog">🔵 Forcelog</option>
+                </select>
+              </div>
+            </div>
 
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Base URL Maberr</label>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Base URL Maberr</label>
+                <input
+                  type="text"
+                  value={formData.maberrBaseUrl || ''}
+                  onChange={(e) => setFormData({ ...formData, maberrBaseUrl: e.target.value })}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500/20 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Token API Maberr</label>
+                <input
+                  type="password"
+                  value={formData.maberrApiToken || ''}
+                  onChange={(e) => setFormData({ ...formData, maberrApiToken: e.target.value })}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500/20 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Webhook URL Maberr (à copier dans Maberr ➜ API ➜ Webhooks)</label>
+                <div className="flex items-center gap-2">
                   <input
                     type="text"
-                    value={formData.maberrBaseUrl || ''}
-                    onChange={(e) => setFormData({ ...formData, maberrBaseUrl: e.target.value })}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500/20 font-mono"
+                    readOnly
+                    value={`${webhookBase}/api/webhooks/maberr`}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50 font-mono text-slate-600"
                   />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Token API Maberr</label>
-                  <input
-                    type="password"
-                    value={formData.maberrApiToken || ''}
-                    onChange={(e) => setFormData({ ...formData, maberrApiToken: e.target.value })}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-rose-500/20 font-mono"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between pt-2">
                   <button
                     type="button"
-                    onClick={handleTestMaberr}
-                    disabled={testingMaberr}
-                    className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs transition-colors cursor-pointer"
+                    onClick={() => handleCopy(`${webhookBase}/api/webhooks/maberr`, 'maberr_wh')}
+                    className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer shrink-0"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${testingMaberr ? 'animate-spin' : ''}`} />
-                    <span>{testingMaberr ? 'Test en cours...' : 'Tester Connexion API'}</span>
+                    {copiedUrl === 'maberr_wh' ? 'Copié ✓' : 'Copier'}
                   </button>
-
-                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.autoSyncMaberr ?? true}
-                      onChange={(e) => setFormData({ ...formData, autoSyncMaberr: e.target.checked })}
-                      className="rounded text-rose-600 focus:ring-rose-500 w-4 h-4 cursor-pointer"
-                    />
-                    <span>Synchronisation auto chaque heure</span>
-                  </label>
                 </div>
+              </div>
 
-                {maberrTestResult && (
-                  <div
-                    className={`p-3 rounded-xl text-xs font-medium ${
-                      maberrTestResult.success
-                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        : 'bg-rose-50 text-rose-800 border border-rose-200'
-                    }`}
-                  >
-                    {maberrTestResult.message}
-                  </div>
-                )}
+              <div className="flex items-center justify-between pt-2">
+                <button
+                  type="button"
+                  onClick={handleTestMaberr}
+                  disabled={testingMaberr}
+                  className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs transition-colors cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${testingMaberr ? 'animate-spin' : ''}`} />
+                  <span>{testingMaberr ? 'Test en cours...' : 'Tester Connexion Maberr'}</span>
+                </button>
+
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formData.autoSyncMaberr ?? true}
+                    onChange={(e) => setFormData({ ...formData, autoSyncMaberr: e.target.checked })}
+                    className="rounded text-rose-600 focus:ring-rose-500 w-4 h-4 cursor-pointer"
+                  />
+                  <span>Synchronisation auto (30 min)</span>
+                </label>
+              </div>
+
+              {maberrTestResult && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-medium ${
+                    maberrTestResult.success
+                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      : 'bg-rose-50 text-rose-800 border border-rose-200'
+                  }`}
+                >
+                  {maberrTestResult.message}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 3: FORCELOG (DEDICATED) */}
+      {activeSubTab === 'forcelog' && (
+        <div className="space-y-6 max-w-3xl">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
+                  <Truck className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm">🔵 Paramètres Forcelog</h3>
+                  <p className="text-[11px] text-slate-500">Clé API, Webhook temps réel, Étiquettes PDF 100×100 & Ramassage</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold text-slate-500">Transporteur par défaut :</span>
+                <select
+                  value={formData.defaultTransporteur || 'maberr'}
+                  onChange={(e) => setFormData({ ...formData, defaultTransporteur: e.target.value })}
+                  className="px-2.5 py-1.5 text-xs font-bold rounded-xl border border-slate-200 bg-slate-50 focus:outline-none"
+                >
+                  <option value="maberr">🔴 Maberr</option>
+                  <option value="forcelog">🔵 Forcelog</option>
+                </select>
               </div>
             </div>
 
-            {/* Section 1b: Forcelog API Connection */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
-                    <Truck className="w-4 h-4" />
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Clé API Forcelog (X-API-Key)</label>
+                <input
+                  type="password"
+                  placeholder="Votre X-API-Key Forcelog..."
+                  value={formData.forcelogApiToken || ''}
+                  onChange={(e) => setFormData({ ...formData, forcelogApiToken: e.target.value })}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Webhook URL Forcelog (à copier dans Espace Client Forcelog)</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={`${webhookBase}/api/webhooks/forcelog`}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50 font-mono text-slate-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(`${webhookBase}/api/webhooks/forcelog`, 'forcelog_wh')}
+                    className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer shrink-0"
+                  >
+                    {copiedUrl === 'forcelog_wh' ? 'Copié ✓' : 'Copier'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Forcelog Pickup Info */}
+              <div className="p-3.5 rounded-2xl bg-indigo-50/50 border border-indigo-100 space-y-2.5">
+                <p className="text-xs font-black text-indigo-900">📦 Adresse de Ramassage Forcelog (pour créer le Bon de Ramassage)</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Téléphone Ramassage</label>
+                    <input
+                      type="tel"
+                      placeholder="06XXXXXXXX"
+                      value={formData.forcelogPickupPhone || ''}
+                      onChange={(e) => setFormData({ ...formData, forcelogPickupPhone: e.target.value })}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-mono"
+                    />
                   </div>
                   <div>
-                    <h3 className="font-bold text-slate-900 text-sm">Connexion API Forcelog</h3>
-                    <p className="text-[11px] text-slate-500">2ème société de livraison (X-API-Key & Webhook temps réel)</p>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Ville Ramassage</label>
+                    <input
+                      type="text"
+                      placeholder="Casablanca"
+                      value={formData.forcelogPickupCity || ''}
+                      onChange={(e) => setFormData({ ...formData, forcelogPickupCity: e.target.value })}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+                    />
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-bold text-slate-500">Par défaut :</span>
-                  <select
-                    value={formData.defaultTransporteur || 'maberr'}
-                    onChange={(e) => setFormData({ ...formData, defaultTransporteur: e.target.value })}
-                    className="px-2.5 py-1.5 text-xs font-bold rounded-xl border border-slate-200 bg-slate-50 focus:outline-none"
-                  >
-                    <option value="maberr">🔴 Maberr</option>
-                    <option value="forcelog">🔵 Forcelog</option>
-                  </select>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Adresse complète de Ramassage</label>
+                  <input
+                    type="text"
+                    placeholder="Quartier, Rue, N°..."
+                    value={formData.forcelogPickupAddress || ''}
+                    onChange={(e) => setFormData({ ...formData, forcelogPickupAddress: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white"
+                  />
                 </div>
               </div>
 
-              <div className="space-y-3">
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="button"
+                  onClick={handleTestForcelog}
+                  disabled={testingForcelog}
+                  className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs transition-colors cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${testingForcelog ? 'animate-spin' : ''}`} />
+                  <span>{testingForcelog ? 'Test en cours...' : 'Tester Connexion Forcelog'}</span>
+                </button>
+              </div>
+
+              {forcelogTestResult && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-medium ${
+                    forcelogTestResult.success
+                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      : 'bg-rose-50 text-rose-800 border border-rose-200'
+                  }`}
+                >
+                  {forcelogTestResult.message}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 4: WHATSAPP & RAPPORT QUOTIDIEN */}
+      {activeSubTab === 'whatsapp' && (
+        <div className="space-y-6">
+          {/* Daily Automatic WhatsApp Report Card */}
+          <div className="bg-white rounded-2xl border border-emerald-200/80 p-5 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
+                  <Send className="w-4 h-4" />
+                </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Clé API Forcelog (X-API-Key)</label>
-                  <input
-                    type="password"
-                    placeholder="Votre X-API-Key Forcelog..."
-                    value={formData.forcelogApiToken || ''}
-                    onChange={(e) => setFormData({ ...formData, forcelogApiToken: e.target.value })}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 font-mono"
-                  />
+                  <h3 className="font-bold text-slate-900 text-sm">📊 Rapport Quotidien Automatique WhatsApp</h3>
+                  <p className="text-[11px] text-slate-500">
+                    Envoie chaque soir le résumé (Leads, Commandes, Livrées, CA, Retours, Ruptures Stock) sur WhatsApp
+                  </p>
                 </div>
+              </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Webhook URL Forcelog (à copier dans Espace Client Forcelog)</label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={`${webhookBase}/api/webhooks/forcelog`}
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50 font-mono text-slate-600"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(`${webhookBase}/api/webhooks/forcelog`, 'forcelog_wh')}
-                      className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer shrink-0"
-                    >
-                      {copiedUrl === 'forcelog_wh' ? 'Copié ✓' : 'Copier'}
-                    </button>
-                  </div>
-                </div>
+              <label className="flex items-center gap-2 text-xs font-bold text-emerald-800 bg-emerald-50 px-3 py-1.5 rounded-xl cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(formData.dailyReportEnabled)}
+                  onChange={(e) => setFormData({ ...formData, dailyReportEnabled: e.target.checked })}
+                  className="rounded text-emerald-600 w-4 h-4 cursor-pointer"
+                />
+                <span>Activer l'envoi auto</span>
+              </label>
+            </div>
 
-                <div className="flex items-center justify-between pt-1">
-                  <button
-                    type="button"
-                    onClick={handleTestForcelog}
-                    disabled={testingForcelog}
-                    className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs transition-colors cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${testingForcelog ? 'animate-spin' : ''}`} />
-                    <span>{testingForcelog ? 'Test en cours...' : 'Tester Connexion Forcelog'}</span>
-                  </button>
-                </div>
-
-                {forcelogTestResult && (
-                  <div
-                    className={`p-3 rounded-xl text-xs font-medium ${
-                      forcelogTestResult.success
-                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                        : 'bg-rose-50 text-rose-800 border border-rose-200'
-                    }`}
-                  >
-                    {forcelogTestResult.message}
-                  </div>
-                )}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Heure d'envoi (Maroc)</label>
+                <input
+                  type="time"
+                  value={formData.dailyReportHour || '22:00'}
+                  onChange={(e) => setFormData({ ...formData, dailyReportHour: e.target.value })}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 font-mono font-bold"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-slate-700 mb-1">Numéros WhatsApp destinataires (Admin & Partenaire, séparés par virgule)</label>
+                <input
+                  type="text"
+                  placeholder="Ex: 0619484710, 0636160618"
+                  value={formData.dailyReportPhones || ''}
+                  onChange={(e) => setFormData({ ...formData, dailyReportPhones: e.target.value })}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 font-mono"
+                />
               </div>
             </div>
 
+            <div className="flex items-center justify-between pt-1">
+              <p className="text-[11px] text-slate-500">
+                💡 Cliquez d'abord sur <strong>Enregistrer</strong> en haut après avoir saisi les numéros, puis testez !
+              </p>
+              <button
+                type="button"
+                disabled={sendingDailyReport}
+                onClick={async () => {
+                  setSendingDailyReport(true);
+                  try {
+                    const res = await sendDailyWhatsAppReportNow();
+                    onShowToast(res.success ? 'success' : 'error', res.message || 'Erreur envoi rapport');
+                  } catch {
+                    onShowToast('error', 'Erreur connexion serveur');
+                  } finally {
+                    setSendingDailyReport(false);
+                  }
+                }}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{sendingDailyReport ? 'Envoi...' : 'Envoyer le rapport maintenant'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Section 2: WhatsApp Gateway Local (0 DH / 100% Gratuit) */}
             <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">

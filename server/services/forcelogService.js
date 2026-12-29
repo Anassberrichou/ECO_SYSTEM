@@ -162,6 +162,72 @@ class ForcelogService {
     }
   }
 
+  async getParcelLabel(code, settings) {
+    if (!code) return { success: false, message: 'Code de suivi manquant.' };
+    if (!String(settings.forcelogApiToken || '').trim()) {
+      return { success: false, message: 'Clé API Forcelog manquante dans Paramètres.' };
+    }
+    try {
+      const res = await axios.get(
+        `${this._baseUrl(settings)}/Parcels/GetParcelLabel?Code=${encodeURIComponent(code)}`,
+        { headers: this._headers(settings), timeout: 15000 }
+      );
+      const body = res.data?.['GET-PARCEL-LABEL'] || res.data || {};
+      if (body.RESULT === 'SUCCESS' && body.FILE_BASE64) {
+        return {
+          success: true,
+          fileName: body.FILE_NAME || `${code}.pdf`,
+          base64: body.FILE_BASE64,
+          trackingNumber: body.TRACKING_NUMBER || code
+        };
+      }
+      return { success: false, message: body.MESSAGE || 'Étiquette introuvable sur Forcelog.' };
+    } catch (err) {
+      return { success: false, message: err.response?.data?.['GET-PARCEL-LABEL']?.MESSAGE || err.message };
+    }
+  }
+
+  async createPickupRequest(parcelCodes, settings) {
+    if (!String(settings.forcelogApiToken || '').trim()) {
+      return { success: false, message: 'Clé API Forcelog manquante dans Paramètres.' };
+    }
+    const phone = String(settings.forcelogPickupPhone || '').trim();
+    const city = String(settings.forcelogPickupCity || '').trim();
+    const address = String(settings.forcelogPickupAddress || '').trim();
+    if (!phone || !city || !address) {
+      return {
+        success: false,
+        message: 'Veuillez renseigner Téléphone, Ville et Adresse de ramassage Forcelog dans Paramètres.'
+      };
+    }
+
+    try {
+      const payload = {
+        PHONE: phone.slice(0, 14),
+        CITY: city.slice(0, 50),
+        ADDRESS: address.slice(0, 100),
+        COMMENT: 'Ramassage créé depuis ECO_SYSTEM PRO',
+        STICKERS: true,
+        ...(Array.isArray(parcelCodes) && parcelCodes.length > 0 ? { PARCELS: parcelCodes } : {})
+      };
+      const res = await axios.post(`${this._baseUrl(settings)}/Pickups/CreateRequest`, payload, {
+        headers: this._headers(settings),
+        timeout: 15000
+      });
+      const body = res.data?.['ADD-PICKUP'] || res.data || {};
+      if (body.RESULT === 'SUCCESS') {
+        return {
+          success: true,
+          pickupId: body.PICKUP_ID,
+          message: body.MESSAGE || `Bon de ramassage Forcelog #${body.PICKUP_ID} créé avec succès !`
+        };
+      }
+      return { success: false, message: body.MESSAGE || 'Erreur création bon de ramassage Forcelog.' };
+    } catch (err) {
+      return { success: false, message: err.response?.data?.['ADD-PICKUP']?.MESSAGE || err.message };
+    }
+  }
+
   async syncOrders(orders, settings) {
     const results = { updated: 0, errors: 0, details: [] };
     if (!String(settings.forcelogApiToken || '').trim()) return results;

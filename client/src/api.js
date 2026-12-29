@@ -232,6 +232,32 @@ export async function confirmExchangeReceived(orderId, payload = {}) {
   return res.json();
 }
 
+export async function createForcelogPickup(parcelCodes = []) {
+  const res = await authFetch(`${API_BASE}/forcelog/pickup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ parcel_codes: parcelCodes }),
+  });
+  return res.json();
+}
+
+export async function createMaberrDeliveryNote(parcelCodes = []) {
+  const res = await authFetch(`${API_BASE}/maberr/delivery-note`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ parcel_codes: parcelCodes }),
+  });
+  return res.json();
+}
+
+export async function sendDailyWhatsAppReportNow() {
+  const res = await authFetch(`${API_BASE}/reports/send-daily-whatsapp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  return res.json();
+}
+
 export async function sendOrderToMaberr(id) {
   const res = await authFetch(`${API_BASE}/orders/${id}/send-maberr`, { method: 'POST' });
   return res.json();

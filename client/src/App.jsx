@@ -853,6 +853,8 @@ export function App() {
             sendingMaberr={sendingMaberr}
             syncing={syncing}
             currentUser={currentUser}
+            onShowToast={showToast}
+            onRefreshData={refreshLiveData}
           />
         )}
 

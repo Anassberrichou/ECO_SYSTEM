@@ -377,7 +377,13 @@ class SupabaseDatabase {
             googleSheetWebhookUrl: s.googleSheetWebhookUrl || '',
             forcelogApiToken: s.forcelogApiToken || '',
             forcelogBaseUrl: s.forcelogBaseUrl || 'https://api.forcelog.ma/customer',
+            forcelogPickupPhone: s.forcelogPickupPhone || '',
+            forcelogPickupCity: s.forcelogPickupCity || '',
+            forcelogPickupAddress: s.forcelogPickupAddress || '',
             defaultTransporteur: s.defaultTransporteur || 'maberr',
+            dailyReportEnabled: Boolean(s.dailyReportEnabled),
+            dailyReportHour: s.dailyReportHour || '22:00',
+            dailyReportPhones: s.dailyReportPhones || '',
             productCodePrefixes: s.productCodePrefixes || {},
             agentCodeVault: s.agentCodeVault || {}
           }
@@ -400,7 +406,13 @@ class SupabaseDatabase {
             googleSheetWebhookUrl: s.googleSheetWebhookUrl || '',
             forcelogApiToken: s.forcelogApiToken || '',
             forcelogBaseUrl: s.forcelogBaseUrl || 'https://api.forcelog.ma/customer',
+            forcelogPickupPhone: s.forcelogPickupPhone || '',
+            forcelogPickupCity: s.forcelogPickupCity || '',
+            forcelogPickupAddress: s.forcelogPickupAddress || '',
             defaultTransporteur: s.defaultTransporteur || 'maberr',
+            dailyReportEnabled: Boolean(s.dailyReportEnabled),
+            dailyReportHour: s.dailyReportHour || '22:00',
+            dailyReportPhones: s.dailyReportPhones || '',
             productCodePrefixes: s.productCodePrefixes || {},
             agentCodeVault: s.agentCodeVault || {}
           }

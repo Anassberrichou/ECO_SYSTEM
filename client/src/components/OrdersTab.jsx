@@ -29,6 +29,7 @@ import { exportOrdersToCSV } from '../utils/exportUtils';
 import { StatusBadge, ConfirmationBadge } from './StatusBadge';
 import { DeliverySlipModal } from './DeliverySlipModal';
 import { DateFilterBar } from './DateFilterBar';
+import { createForcelogPickup, createMaberrDeliveryNote } from '../api';
 import { filterByDate, getOrderCandidateDates, formatDateFR, parseDateOrCreatedAtToTime } from '../utils/dateUtils';
 
 function formatDateTimeDisplay(dateVal) {
@@ -71,8 +72,11 @@ export function OrdersTab({
   onOpenNewOrderModal,
   sendingMaberr,
   syncing,
-  currentUser
+  currentUser,
+  onShowToast,
+  onRefreshData
 }) {
+  const [creatingBon, setCreatingBon] = useState(null); // 'maberr' | 'forcelog' | null
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterCarrier, setFilterCarrier] = useState('ALL');
@@ -326,6 +330,48 @@ export function OrdersTab({
           >
             <Send className="w-3.5 h-3.5" />
             <span>Envoyer validées ({unsentCount})</span>
+          </button>
+
+          {/* Create Maberr Delivery Note */}
+          <button
+            onClick={async () => {
+              if (!window.confirm('Créer un Bon de Livraison officiel Maberr pour tous les colis "En Attente (NEW_PARCEL)" ?')) return;
+              setCreatingBon('maberr');
+              try {
+                const res = await createMaberrDeliveryNote();
+                onShowToast?.(res.success ? 'success' : 'error', res.message || 'Erreur Bon Maberr');
+                if (res.success) onRefreshData?.();
+              } finally {
+                setCreatingBon(null);
+              }
+            }}
+            disabled={creatingBon === 'maberr'}
+            title="Regrouper tous les colis NEW_PARCEL Maberr dans un Bon de Livraison officiel"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold text-xs transition-all cursor-pointer disabled:opacity-50"
+          >
+            <Package className="w-3.5 h-3.5" />
+            <span>{creatingBon === 'maberr' ? '...' : '📦 Bon Maberr'}</span>
+          </button>
+
+          {/* Create Forcelog Pickup Note */}
+          <button
+            onClick={async () => {
+              if (!window.confirm('Créer un Bon de Ramassage officiel Forcelog pour tous les colis Forcelog "En Attente (NEW_PARCEL)" ?')) return;
+              setCreatingBon('forcelog');
+              try {
+                const res = await createForcelogPickup();
+                onShowToast?.(res.success ? 'success' : 'error', res.message || 'Erreur Bon Forcelog');
+                if (res.success) onRefreshData?.();
+              } finally {
+                setCreatingBon(null);
+              }
+            }}
+            disabled={creatingBon === 'forcelog'}
+            title="Créer un Bon de Ramassage officiel Forcelog pour tous les colis NEW_PARCEL"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-bold text-xs transition-all cursor-pointer disabled:opacity-50"
+          >
+            <Package className="w-3.5 h-3.5" />
+            <span>{creatingBon === 'forcelog' ? '...' : '📦 Bon Forcelog'}</span>
           </button>
 
           {/* Sync all */}
@@ -823,14 +869,26 @@ export function OrdersTab({
                             </button>
                           )}
 
-                          {/* Print delivery slip */}
-                          <button
-                            onClick={() => setSlipOrder(order)}
-                            title="Imprimer le Bon de Livraison"
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                          </button>
+                          {/* Print official Forcelog 100x100 PDF sticker OR standard delivery slip */}
+                          {order.transporteur === 'forcelog' && order.maberrSent && order.codeSuivi ? (
+                            <a
+                              href={`/api/forcelog/label/${encodeURIComponent(order.codeSuivi)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Imprimer Étiquette Officielle Forcelog (PDF 100×100 avec QR)"
+                              className="p-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-colors cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </a>
+                          ) : (
+                            <button
+                              onClick={() => setSlipOrder(order)}
+                              title="Imprimer le Bon de Livraison"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </button>
+                          )}
 
                           {/* Delete order */}
                           <button

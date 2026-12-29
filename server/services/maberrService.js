@@ -117,6 +117,56 @@ class MaberrService {
   }
 
   /**
+   * Create official Maberr Delivery Note (Bon de Livraison / Ramassage)
+   * POST https://maberr.ma/apiclient/create-delivery-note
+   */
+  async createDeliveryNote(parcelCodes, settings) {
+    const baseUrl = settings.maberrBaseUrl || 'https://maberr.ma/apiclient';
+    const token = settings.maberrApiToken;
+    if (!token) {
+      return { success: false, message: 'Token API Maberr non configuré dans Paramètres.' };
+    }
+
+    try {
+      const payload =
+        Array.isArray(parcelCodes) && parcelCodes.length > 0
+          ? { parcel_codes: parcelCodes }
+          : { auto_add_all: true };
+
+      const response = await axios.post(`${baseUrl}/create-delivery-note`, payload, {
+        headers: {
+          'Authorization': token,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        timeout: 15000
+      });
+
+      const body = response.data || {};
+      if ((response.status === 200 || response.status === 201) && body.success) {
+        const dn = body.delivery_note || {};
+        return {
+          success: true,
+          ref: dn.delivery_note_ref || '',
+          id: dn.delivery_note_id || '',
+          parcelsCount: dn.parcels_count || 0,
+          addedParcels: dn.added_parcels || [],
+          message: body.message || `Bon de livraison Maberr ${dn.delivery_note_ref || ''} créé (${dn.parcels_count || 0} colis) !`
+        };
+      }
+      return {
+        success: false,
+        message: body.message || body.error || 'Aucun colis NEW_PARCEL disponible pour créer un bon Maberr.'
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: err.response?.data?.message || err.response?.data?.error || err.message
+      };
+    }
+  }
+
+  /**
    * Track single parcel from Maberr
    */
   async trackParcel(code, settings) {

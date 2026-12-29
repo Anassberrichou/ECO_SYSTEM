@@ -1239,6 +1239,179 @@ app.post('/api/orders/bulk-sync-maberr', async (req, res) => {
   }
 });
 
+// ─── FORCELOG STICKER PDF & PICKUP + MABERR DELIVERY NOTE ───
+app.get('/api/forcelog/label/:code', async (req, res) => {
+  try {
+    const code = String(req.params.code || '').trim();
+    const settings = db.getSettings();
+    const result = await forcelogService.getParcelLabel(code, settings);
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    const pdfBuffer = Buffer.from(result.base64, 'base64');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${result.fileName}"`);
+    res.send(pdfBuffer);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post('/api/forcelog/pickup', requireAuth, async (req, res) => {
+  try {
+    const settings = db.getSettings();
+    let codes = Array.isArray(req.body?.parcel_codes) ? req.body.parcel_codes : [];
+    if (codes.length === 0) {
+      codes = db
+        .getOrders()
+        .filter(
+          o =>
+            o.transporteur === 'forcelog' &&
+            o.maberrSent &&
+            o.codeSuivi &&
+            (String(o.statut || '').toUpperCase() === 'NEW_PARCEL' || String(o.statutLabel || '').includes('En Attente'))
+        )
+        .map(o => o.codeSuivi);
+    }
+    if (codes.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Aucun colis Forcelog au statut "En Attente (NEW_PARCEL)" à ramasser.'
+      });
+    }
+
+    const result = await forcelogService.createPickupRequest(codes, settings);
+    if (result.success) {
+      const now = new Date().toISOString();
+      for (const code of codes) {
+        const ord = db.getOrders().find(o => o.codeSuivi === code);
+        if (ord) {
+          db.updateOrder(ord.id, {
+            statut: 'WAITING_PICKUP',
+            statutLabel: '⏳ Ramassage en cours',
+            lastSync: now
+          });
+        }
+      }
+      db.logAction('FORCELOG_PICKUP', `Bon de ramassage Forcelog #${result.pickupId} créé (${codes.length} colis).`);
+    }
+    res.status(result.success ? 200 : 400).json({ ...result, count: codes.length });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post('/api/maberr/delivery-note', requireAuth, async (req, res) => {
+  try {
+    const settings = db.getSettings();
+    const codes = Array.isArray(req.body?.parcel_codes) ? req.body.parcel_codes : [];
+    const result = await maberrService.createDeliveryNote(codes, settings);
+    if (result.success) {
+      const now = new Date().toISOString();
+      const addedCodes = (result.addedParcels || []).map(p => p.parcel_code).filter(Boolean);
+      for (const code of addedCodes) {
+        const ord = db.getOrders().find(o => o.codeSuivi === code);
+        if (ord) {
+          db.updateOrder(ord.id, {
+            statut: 'WAITING_PICKUP',
+            statutLabel: '⏳ Ramassage en cours',
+            lastSync: now
+          });
+        }
+      }
+      db.logAction('MABERR_DELIVERY_NOTE', `Bon de livraison Maberr ${result.ref} créé (${result.parcelsCount} colis).`);
+    }
+    res.status(result.success ? 200 : 400).json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ─── DAILY WHATSAPP REPORT GENERATOR & ENDPOINT ─────────────
+function buildDailyWhatsAppReport() {
+  const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Casablanca' });
+  const todayFR = todayStr.split('-').reverse().join('/');
+  const leads = db.getLeads() || [];
+  const orders = db.getOrders() || [];
+  const inventory = db.getInventoryWithCalculations() || [];
+
+  const isToday = (d) => String(d || '').slice(0, 10) === todayStr;
+
+  const todayLeads = leads.filter(l => isToday(l.date) || isToday(l.createdAt));
+  const todayValidated = todayLeads.filter(l => String(l.confirmation || '').toLowerCase().includes('valid') || l.convertedOrderId);
+  const confRate = todayLeads.length > 0 ? Math.round((todayValidated.length / todayLeads.length) * 100) : 0;
+
+  const todayOrders = orders.filter(o => !o.importedFromSheet && (isToday(o.date) || isToday(o.createdAt)));
+  const liveOrders = orders.filter(o => !o.importedFromSheet);
+  const todayDelivered = liveOrders.filter(o => {
+    const st = `${o.statut || ''} ${o.statutLabel || ''}`.toLowerCase();
+    return (st.includes('delivered') || st.includes('livr')) && (isToday(o.lastSync) || isToday(o.date));
+  });
+  const todayCA = todayDelivered.reduce((s, o) => s + (Number(o.prix) || 0), 0);
+
+  const todayReturns = liveOrders.filter(o => {
+    const st = `${o.statut || ''} ${o.statutLabel || ''}`.toLowerCase();
+    return (st.includes('retour') || st.includes('return') || st.includes('refus') || st.includes('recu par client')) && (isToday(o.lastSync) || isToday(o.date));
+  });
+
+  const ruptureItems = inventory.filter(i => (Number(i.stockRestant) || 0) <= 0);
+  const lowItems = inventory.filter(i => (Number(i.stockRestant) || 0) > 0 && (Number(i.stockRestant) || 0) <= 3);
+
+  let msg = `📊 *RAPPORT QUOTIDIEN — ECO_SYSTEM PRO*\n📅 Date : *${todayFR}*\n\n`;
+  msg += `👥 *LEADS DU JOUR*\n• Total reçus : *${todayLeads.length}*\n• Validés : *${todayValidated.length}* (${confRate}%)\n\n`;
+  msg += `📦 *COMMANDES & LIVRAISONS*\n• Nouvelles commandes : *${todayOrders.length}*\n• Livrées aujourd'hui : *${todayDelivered.length}* (*${todayCA.toLocaleString()} DH*)\n• Retours du jour : *${todayReturns.length}*\n\n`;
+
+  if (ruptureItems.length > 0 || lowItems.length > 0) {
+    msg += `⚠️ *ALERTES STOCK*\n`;
+    if (ruptureItems.length > 0) {
+      msg += `• 🔴 Rupture (${ruptureItems.length}) : ${ruptureItems.slice(0, 6).map(i => `${i.produit} ${i.variante}`).join(', ')}${ruptureItems.length > 6 ? '...' : ''}\n`;
+    }
+    if (lowItems.length > 0) {
+      msg += `• 🟡 Stock faible (${lowItems.length}) : ${lowItems.slice(0, 6).map(i => `${i.produit} ${i.variante} (${i.stockRestant})`).join(', ')}${lowItems.length > 6 ? '...' : ''}\n`;
+    }
+  } else {
+    msg += `✅ *STOCK :* Aucune rupture critique.\n`;
+  }
+
+  msg += `\n🔗 https://ecosystem-production-e39e06c2.up.railway.app`;
+  return msg;
+}
+
+async function sendDailyWhatsAppReport(settings) {
+  const rawPhones = String(settings.dailyReportPhones || '').trim();
+  const phones = rawPhones.split(/[,;\n]+/).map(p => p.trim()).filter(Boolean);
+  if (phones.length === 0) {
+    return { success: false, message: 'Aucun numéro destinataire configuré pour le rapport quotidien.' };
+  }
+  const message = buildDailyWhatsAppReport();
+  let sent = 0;
+  const errors = [];
+  for (const phone of phones) {
+    const r = await whatsappService.sendMessage(phone, message, settings);
+    if (r.success) sent++;
+    else errors.push(`${phone}: ${r.message}`);
+  }
+  if (sent > 0) {
+    db.logAction('DAILY_WA_REPORT', `Rapport WhatsApp quotidien envoyé à ${sent}/${phones.length} numéro(s).`);
+  }
+  return {
+    success: sent > 0,
+    sent,
+    total: phones.length,
+    message: sent > 0 ? `✅ Rapport envoyé sur WhatsApp à ${sent}/${phones.length} numéro(s) !` : `Échec: ${errors.join(' | ')}`
+  };
+}
+
+app.post('/api/reports/send-daily-whatsapp', requireAdmin, async (req, res) => {
+  try {
+    const settings = db.getSettings();
+    const result = await sendDailyWhatsAppReport(settings);
+    res.status(result.success ? 200 : 400).json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // Test Forcelog API connection
 app.post('/api/forcelog/test', async (req, res) => {
   try {
@@ -1889,6 +2062,26 @@ app.use((req, res) => {
   }
   res.send('Maberr COD Pro API Server Running');
 });
+
+// Daily WhatsApp Report Scheduler (checks every minute against Africa/Casablanca HH:mm)
+let lastDailyReportSentDate = '';
+setInterval(async () => {
+  try {
+    const settings = db.getSettings();
+    if (!settings.dailyReportEnabled || !String(settings.dailyReportPhones || '').trim()) return;
+    const now = new Date();
+    const casaDate = now.toLocaleDateString('en-CA', { timeZone: 'Africa/Casablanca' });
+    const casaTime = now.toLocaleTimeString('en-GB', { timeZone: 'Africa/Casablanca', hour: '2-digit', minute: '2-digit', hour12: false });
+    const targetTime = String(settings.dailyReportHour || '22:00').trim();
+    if (casaTime === targetTime && lastDailyReportSentDate !== casaDate) {
+      lastDailyReportSentDate = casaDate;
+      console.log(`📲 Envoi automatique du rapport quotidien WhatsApp (${casaDate} ${casaTime})...`);
+      await sendDailyWhatsAppReport(settings);
+    }
+  } catch (e) {
+    console.error('Daily WA report scheduler error:', e.message);
+  }
+}, 60 * 1000);
 
 // Periodic background auto-sync every 30 minutes if enabled
 setInterval(async () => {
