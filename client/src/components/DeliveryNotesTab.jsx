@@ -9,9 +9,10 @@ import {
   Printer,
   Truck,
   CheckCircle2,
-  Package
+  Package,
+  Trash2
 } from 'lucide-react';
-import { fetchDeliveryNotes, createMaberrDeliveryNote, createForcelogPickup } from '../api';
+import { fetchDeliveryNotes, deleteDeliveryNote, createMaberrDeliveryNote, createForcelogPickup } from '../api';
 import { StatusBadge } from './StatusBadge';
 
 export function DeliveryNotesTab({ orders = [], onShowToast, onRefreshData }) {
@@ -102,6 +103,21 @@ export function DeliveryNotesTab({ orders = [], onShowToast, onRefreshData }) {
       }
     } finally {
       setCreatingBon(null);
+    }
+  };
+
+  const handleDeleteNote = async (note) => {
+    if (!window.confirm(`Supprimer le bon "${note.ref}" de la liste ? (Les commandes elles-mêmes ne seront pas supprimées)`)) return;
+    try {
+      const res = await deleteDeliveryNote(note.id);
+      if (res.success) {
+        setNotes(prev => prev.filter(n => n.id !== note.id));
+        onShowToast?.('success', `Bon ${note.ref} supprimé.`);
+      } else {
+        onShowToast?.('error', res.message || 'Erreur suppression');
+      }
+    } catch {
+      onShowToast?.('error', 'Erreur connexion serveur');
     }
   };
 
@@ -299,14 +315,24 @@ export function DeliveryNotesTab({ orders = [], onShowToast, onRefreshData }) {
                       {(note.totalCOD || 0).toLocaleString()} DH
                     </td>
                     <td className="py-3.5 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedNote(note)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Voir colis</span>
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedNote(note)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Voir colis</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteNote(note)}
+                          title="Supprimer ce bon"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -350,14 +376,24 @@ export function DeliveryNotesTab({ orders = [], onShowToast, onRefreshData }) {
                     {note.deliveredCount} livrés
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedNote(note)}
-                  className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold cursor-pointer"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>Détails</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedNote(note)}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Détails</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteNote(note)}
+                    title="Supprimer ce bon"
+                    className="p-1.5 rounded-lg bg-rose-50 text-rose-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
           ))

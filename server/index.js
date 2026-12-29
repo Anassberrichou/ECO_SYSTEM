@@ -1308,6 +1308,23 @@ app.get('/api/delivery-notes', (req, res) => {
   }
 });
 
+app.delete('/api/delivery-notes/:id', requireAuth, (req, res) => {
+  try {
+    const id = req.params.id;
+    const settings = db.getSettings();
+    const existing = Array.isArray(settings.deliveryNotes) ? settings.deliveryNotes : [];
+    const next = existing.filter(n => n.id !== id);
+    if (next.length === existing.length) {
+      return res.status(404).json({ success: false, message: 'Bon introuvable.' });
+    }
+    db.updateSettings({ deliveryNotes: next });
+    db.logAction('DELIVERY_NOTE_DELETED', `Bon de livraison supprimé (${id}) par ${req.user?.username || 'admin'}`);
+    res.json({ success: true, message: 'Bon supprimé.' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // ─── FORCELOG STICKER PDF & PICKUP + MABERR DELIVERY NOTE ───
 app.get('/api/forcelog/label/:code', async (req, res) => {
   try {

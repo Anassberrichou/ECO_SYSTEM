@@ -255,6 +255,11 @@ export async function fetchDeliveryNotes() {
   return res.json();
 }
 
+export async function deleteDeliveryNote(id) {
+  const res = await authFetch(`${API_BASE}/delivery-notes/${id}`, { method: 'DELETE' });
+  return res.json();
+}
+
 export async function sendDailyWhatsAppReportNow() {
   const res = await authFetch(`${API_BASE}/reports/send-daily-whatsapp`, {
     method: 'POST',
