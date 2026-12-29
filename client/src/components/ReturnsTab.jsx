@@ -320,6 +320,7 @@ export function ReturnsTab({
     const pendingReceiveCount = totalReturns - receivedCount;
     const expedierClientCount = returnOrders.filter(o => o._isExpedierClient && !o._isFinalRecu).length;
     const exchangesPendingCount = returnOrders.filter(o => o._isExchange && !o._isFinalRecu).length;
+    const exchangesDoneCount = returnOrders.filter(o => o._isExchange && o._isFinalRecu).length;
     const stuckRequested3dCount = returnOrders.filter(o => o._isStuckRequested3d).length;
     const delayedCount = returnOrders.filter(o => !o._isFinalRecu && o._ret.daysWaiting >= 5).length;
     const totalAmount = returnOrders.reduce((s, o) => s + (Number(o.prix) || 0), 0);
@@ -350,6 +351,7 @@ export function ReturnsTab({
       pendingReceiveCount,
       expedierClientCount,
       exchangesPendingCount,
+      exchangesDoneCount,
       stuckRequested3dCount,
       delayedCount,
       totalAmount,
@@ -370,7 +372,8 @@ export function ReturnsTab({
       const lbl = normStr(`${o.statut || ''} ${o.statutLabel || ''}`);
 
       if (statusFilter === 'PENDING' && o._isFinalRecu) return false;
-      if (statusFilter === 'EXCHANGE' && !o._isExchange) return false;
+      if (statusFilter === 'EXCHANGE_PENDING' && !(o._isExchange && !o._isFinalRecu)) return false;
+      if (statusFilter === 'EXCHANGE_DONE' && !(o._isExchange && o._isFinalRecu)) return false;
       if (statusFilter === 'STUCK_REQ_3D' && !o._isStuckRequested3d) return false;
       if (statusFilter === 'EXPEDIER_CLIENT' && !o._isExpedierClient) return false;
       if (statusFilter === 'DEMANDE' && !isDemandeRetourStep(o.statut, o.statutLabel)) return false;
@@ -772,7 +775,8 @@ export function ReturnsTab({
           {[
             { id: 'ALL', label: `Tous (${returnOrders.length})` },
             { id: 'PENDING', label: `⏳ À recevoir (${kpis.pendingReceiveCount})` },
-            { id: 'EXCHANGE', label: `🔄 Échanges (${kpis.exchangesPendingCount})` },
+            { id: 'EXCHANGE_PENDING', label: `🔄 Échanges à récupérer (${kpis.exchangesPendingCount})` },
+            { id: 'EXCHANGE_DONE', label: `✅ Échanges récupérés (${kpis.exchangesDoneCount})` },
             { id: 'STUCK_REQ_3D', label: `🚨 RETURN_REQUESTED +3j (${kpis.stuckRequested3dCount})` },
             { id: 'EXPEDIER_CLIENT', label: `📤 Expédier vers client (${kpis.expedierClientCount})` },
             { id: 'DEMANDE', label: '🔄 Demande de retour' },

@@ -128,6 +128,8 @@ export function OrdersTab({
           ? status.includes('RETURNED') || label.includes('Retourné')
           : filterStatus === 'CANCELED'
           ? status.includes('CANCELED') || label.includes('Annulé')
+          : filterStatus === 'EXCHANGE'
+          ? Boolean(order.echange)
           : true;
 
       const matchesCarrier =
@@ -375,7 +377,8 @@ export function OrdersTab({
               { id: 'INTERESTED', label: '👍 Client intéressé' },
               { id: 'DELIVERED', label: '✅ Livrées' },
               { id: 'RETURNED', label: '↩️ Retours' },
-              { id: 'CANCELED', label: '❌ Annulées' }
+              { id: 'CANCELED', label: '❌ Annulées' },
+              { id: 'EXCHANGE', label: `🔄 Échanges (${orders.filter(o => o.echange).length})` }
             ].map((tab) => (
               <button
                 key={tab.id}
