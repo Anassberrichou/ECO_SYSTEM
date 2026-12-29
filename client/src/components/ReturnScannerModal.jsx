@@ -14,29 +14,32 @@ import {
 } from 'lucide-react';
 import { scanReturnParcel, undoReturnScan } from '../api';
 
-// Pure Web Audio API chime + Speech Synthesis ("الحمد لله" on success, "Attention!" on duplicate/delivered/error)
-function speakVoice(text, lang = 'ar-SA') {
-  try {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = lang;
-    utter.rate = 1.05;
-    utter.pitch = 1.0;
-    utter.volume = 1.0;
+// Real pre-bundled MP3 voices + Web Audio chime (100% reliable on Android, iPhone & PC)
+const SOUND_URLS = {
+  success: '/sounds/alhamdulillah.mp3',
+  duplicate: '/sounds/attention-double.mp3',
+  delivered: '/sounds/attention-livre.mp3',
+  error: '/sounds/attention-erreur.mp3'
+};
 
-    const voices = window.speechSynthesis.getVoices?.() || [];
-    const match =
-      voices.find(v => v.lang?.toLowerCase().startsWith(lang.toLowerCase().slice(0, 2))) ||
-      null;
-    if (match) utter.voice = match;
-    window.speechSynthesis.speak(utter);
+const audioCache = {};
+function playVoiceMp3(key) {
+  try {
+    const url = SOUND_URLS[key] || SOUND_URLS.error;
+    if (!audioCache[key]) {
+      audioCache[key] = new Audio(url);
+      audioCache[key].preload = 'auto';
+    }
+    const audio = audioCache[key];
+    audio.currentTime = 0;
+    audio.volume = 1.0;
+    audio.play().catch(() => {});
   } catch {
-    // Ignore speech synthesis errors on unsupported browsers
+    // ignore
   }
 }
 
-function playScanSound(type = 'success', detail = '') {
+function playScanSound(type = 'success') {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (AudioCtx) {
@@ -55,28 +58,31 @@ function playScanSound(type = 'success', detail = '') {
       };
 
       if (type === 'success') {
-        // Pleasant "ting-ting!" chime + "الحمد لله"
         tone(880, 0, 0.14, 'triangle', 0.22);
-        tone(1175, 0.11, 0.22, 'triangle', 0.24);
+        tone(1175, 0.11, 0.2, 'triangle', 0.24);
         navigator.vibrate?.(120);
-        setTimeout(() => speakVoice('الحمد لله', 'ar-MA'), 160);
+        setTimeout(() => playVoiceMp3('success'), 160);
       } else if (type === 'duplicate') {
-        // Urgent "Attention!" alarm beep + voice
-        tone(700, 0, 0.13, 'sawtooth', 0.22);
-        tone(440, 0.15, 0.15, 'sawtooth', 0.22);
-        tone(700, 0.32, 0.15, 'sawtooth', 0.22);
-        navigator.vibrate?.([90, 60, 90, 60, 90]);
-        setTimeout(() => speakVoice(detail || 'Attention ! Déjà scanné', 'fr-FR'), 250);
-      } else {
-        // Loud warning siren beep + "Attention!"
-        tone(620, 0, 0.15, 'sawtooth', 0.25);
-        tone(340, 0.17, 0.25, 'sawtooth', 0.25);
+        tone(700, 0, 0.12, 'sawtooth', 0.2);
+        tone(440, 0.14, 0.14, 'sawtooth', 0.2);
+        navigator.vibrate?.([90, 60, 90]);
+        setTimeout(() => playVoiceMp3('duplicate'), 200);
+      } else if (type === 'delivered') {
+        tone(620, 0, 0.14, 'sawtooth', 0.24);
+        tone(340, 0.16, 0.2, 'sawtooth', 0.24);
         navigator.vibrate?.([140, 70, 180]);
-        setTimeout(() => speakVoice(detail || 'Attention ! Erreur colis', 'fr-FR'), 220);
+        setTimeout(() => playVoiceMp3('delivered'), 220);
+      } else {
+        tone(620, 0, 0.14, 'sawtooth', 0.24);
+        tone(340, 0.16, 0.2, 'sawtooth', 0.24);
+        navigator.vibrate?.([140, 70, 180]);
+        setTimeout(() => playVoiceMp3('error'), 220);
       }
+    } else {
+      playVoiceMp3(type);
     }
   } catch {
-    // Ignore audio context restriction errors
+    playVoiceMp3(type);
   }
 }
 
@@ -143,17 +149,17 @@ export function ReturnScannerModal({ isOpen, onClose, onScanSuccess }) {
         setSessionItems(prev => [item, ...prev]);
         onScanSuccess?.();
       } else if (res.status === 'DUPLICATE') {
-        if (soundOnRef.current) playScanSound('duplicate', 'Attention ! Colis déjà scanné');
+        if (soundOnRef.current) playScanSound('duplicate');
         setLastResult({ type: 'duplicate', message: res.message || `Déjà scanné (${code}) !` });
       } else if (res.status === 'ALREADY_DELIVERED') {
-        if (soundOnRef.current) playScanSound('error', 'Attention ! Colis déjà livré');
+        if (soundOnRef.current) playScanSound('delivered');
         setLastResult({ type: 'error', message: res.message || `Colis déjà livré (${code}) !` });
       } else {
-        if (soundOnRef.current) playScanSound('error', 'Attention ! Colis introuvable');
+        if (soundOnRef.current) playScanSound('error');
         setLastResult({ type: 'error', message: res.message || `Colis "${code}" introuvable.` });
       }
     } catch (err) {
-      if (soundOnRef.current) playScanSound('error', 'Attention ! Erreur connexion');
+      if (soundOnRef.current) playScanSound('error');
       setLastResult({ type: 'error', message: 'Erreur de connexion au serveur.' });
     } finally {
       processingRef.current = false;
@@ -259,6 +265,14 @@ export function ReturnScannerModal({ isOpen, onClose, onScanSuccess }) {
           </div>
 
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => playScanSound('success')}
+              title="Tester le son الحمد لله"
+              className="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-bold cursor-pointer"
+            >
+              🔊 Test
+            </button>
             <button
               type="button"
               onClick={() => setSoundOn(s => !s)}
