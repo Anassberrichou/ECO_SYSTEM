@@ -146,10 +146,13 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
 
   useEffect(() => {
     let interval = null;
-    if (activeSubTab === 'maberr' && (!waGatewayStatus.connected || waGatewayStatus.status === 'SCAN_QR')) {
-      interval = setInterval(() => {
-        loadWaStatus();
-      }, 3000);
+    if (activeSubTab === 'whatsapp') {
+      loadWaStatus();
+      if (!waGatewayStatus.connected || waGatewayStatus.status === 'SCAN_QR') {
+        interval = setInterval(() => {
+          loadWaStatus();
+        }, 2000);
+      }
     }
     return () => {
       if (interval) clearInterval(interval);
