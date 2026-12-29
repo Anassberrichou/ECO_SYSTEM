@@ -185,6 +185,20 @@ export function App() {
       });
   }, [orders]);
 
+  // Detect live orders marked "Reçu par client" by carrier but NOT scanned/confirmed by user
+  const carrierUnscannedReturns = useMemo(() => {
+    const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    return (orders || []).filter((o) => {
+      if (!o || o.importedFromSheet || o.echange) return false;
+      const code = String(o.statut || '').toUpperCase();
+      const lbl = norm(`${o.statut || ''} ${o.statutLabel || ''}`);
+      if (!(code === 'RECU_PAR_CLIENT' || lbl.includes('recu par client'))) return false;
+      const hist = Array.isArray(o.trackingHistory) ? o.trackingHistory : [];
+      const confirmed = hist.some(h => h && (h.locked === true || h.stockRestored === true || h.source === 'return_scan' || h.source === 'manual_confirm'));
+      return !confirmed;
+    });
+  }, [orders]);
+
   useEffect(() => {
     if (currentUser && stuckReturnRequested.length > 0 && !stuckAlertShownRef.current) {
       stuckAlertShownRef.current = true;
@@ -771,7 +785,7 @@ export function App() {
         activeTab={currentTab}
         setActiveTab={setActiveTab}
         stats={stats}
-        stuckReturnsCount={stuckReturnRequested.length}
+        stuckReturnsCount={stuckReturnRequested.length + carrierUnscannedReturns.length}
         onSyncAll={handleSyncAllMaberr}
         syncing={syncing}
         onOpenImportModal={() => setIsImportModalOpen(true)}
@@ -791,6 +805,7 @@ export function App() {
           syncing={syncing}
           stats={stats}
           stuckReturnRequested={stuckReturnRequested}
+          carrierUnscannedReturns={carrierUnscannedReturns}
           onNavigate={(tab) => setActiveTab(tab)}
         />
 

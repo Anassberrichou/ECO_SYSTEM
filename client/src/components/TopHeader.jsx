@@ -26,6 +26,7 @@ export function TopHeader({
   syncing,
   stats,
   stuckReturnRequested = [],
+  carrierUnscannedReturns = [],
   onNavigate
 }) {
   const [showNotifications, setShowNotifications] = useState(false);
@@ -57,7 +58,8 @@ export function TopHeader({
   const lowStockCount = stats?.lowStockItems?.length || 0;
   const unsentOrders = stats?.kpis?.waitingShipment || 0;
   const stuckReturnsCount = stuckReturnRequested.length;
-  const totalAlerts = (stuckReturnsCount > 0 ? 1 : 0) + (lowStockCount > 0 ? 1 : 0) + (unsentOrders > 0 ? 1 : 0);
+  const unscannedCount = carrierUnscannedReturns.length;
+  const totalAlerts = (stuckReturnsCount > 0 ? 1 : 0) + (unscannedCount > 0 ? 1 : 0) + (lowStockCount > 0 ? 1 : 0) + (unsentOrders > 0 ? 1 : 0);
 
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 py-3.5 mb-6 transition-all shadow-xs">
@@ -131,6 +133,26 @@ export function TopHeader({
                   </span>
                 </div>
                 <div className="space-y-2 mt-3 text-xs">
+                  {unscannedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNotifications(false);
+                        onNavigate?.('returns');
+                      }}
+                      className="w-full text-left p-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 flex items-start gap-2 cursor-pointer transition-colors"
+                    >
+                      <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 animate-pulse" />
+                      <div>
+                        <p className="font-black">⚠️ {unscannedCount} retour(s) "Reçu par client" non scanné(s)</p>
+                        <p className="text-[11px] text-amber-800 mt-0.5">
+                          {carrierUnscannedReturns.slice(0, 3).map(o => o.codeSuivi).join(', ')}
+                          {unscannedCount > 3 ? ` +${unscannedCount - 3} autres` : ''} — Scannez pour entrer en stock.
+                        </p>
+                      </div>
+                    </button>
+                  )}
+
                   {stuckReturnsCount > 0 && (
                     <button
                       type="button"

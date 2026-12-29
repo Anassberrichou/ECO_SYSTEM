@@ -867,17 +867,24 @@ class SupabaseDatabase {
         const lbl = normText(o.statutLabel || o.statut || '');
         const isLive = !o.importedFromSheet;
 
+        // UNIQUEMENT si scanné ou confirmé manuellement par l'utilisateur -> revient dans Stock Restant!
+        // Si seul le transporteur a mis "Reçu par client" sans scan/confirmation, il reste en Sortie + alerte!
+        const hist = Array.isArray(o.trackingHistory) ? o.trackingHistory : [];
+        const isPhysicallyConfirmed = hist.some(
+          h => h && (h.locked === true || h.stockRestored === true || h.source === 'return_scan' || h.source === 'manual_confirm')
+        );
+
         // Livré -> Vendu (historique + nouveau affichés, seuls les nouveaux déduits du stock saisi manuellement)
         if (st.includes('DELIVERED') || lbl.includes('livre')) {
           vendu += matchedQty;
           if (isLive) venduLive += matchedQty;
         }
-        // UNIQUEMENT "Reçu par client" -> colis remis physiquement au vendeur (revient dans Stock Restant)
-        else if (st === 'RECU_PAR_CLIENT' || lbl.includes('recu par client')) {
+        // Retour confirmé physiquement (scanné ou confirmé manuellement) -> revenu au stock (ni Vendu ni Sortie)
+        else if (isPhysicallyConfirmed) {
           // Stock restored automatically
         }
-        // Ancienne commande importée déjà annulée/refusée/retournée -> pas en sortie active
-        else if (!isLive && (st.includes('CANCEL') || lbl.includes('annul') || st.includes('REFUS') || lbl.includes('refus') || st.includes('RETURN') || lbl.includes('retour'))) {
+        // Ancienne commande importée déjà annulée/refusée/retournée/reçue -> pas en sortie active
+        else if (!isLive && (st === 'RECU_PAR_CLIENT' || lbl.includes('recu par client') || st.includes('CANCEL') || lbl.includes('annul') || st.includes('REFUS') || lbl.includes('refus') || st.includes('RETURN') || lbl.includes('retour'))) {
           // Ignored for historical orders
         }
         // Tout autre statut (En attente, En transit, En cours, Reporté, Pas de réponse, En cours de retour, etc.) -> Commande Sortie

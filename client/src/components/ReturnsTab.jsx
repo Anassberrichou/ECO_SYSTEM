@@ -78,8 +78,27 @@ function isDeliveredExchange(order) {
   return Boolean(order?.echange) && (isDeliveredStatus(order) || isExchangeReceived(order));
 }
 
+function isPhysicallyConfirmedReturn(order) {
+  const hist = Array.isArray(order?.trackingHistory) ? order.trackingHistory : [];
+  return hist.some(
+    h => h && (h.locked === true || h.stockRestored === true || h.source === 'return_scan' || h.source === 'manual_confirm' || h.source === 'exchange_received')
+  );
+}
+
+function isCarrierRecuNotScanned(order) {
+  if (!order || order.importedFromSheet || isDeliveredExchange(order)) return false;
+  const code = String(order.statut || '').toUpperCase();
+  const n = normStr(`${order.statut || ''} ${order.statutLabel || ''}`);
+  const carrierSaysRecu = code === 'RECU_PAR_CLIENT' || n.includes('recu par client');
+  return carrierSaysRecu && !isPhysicallyConfirmedReturn(order);
+}
+
 function isFinalRecuParClient(order) {
   if (isDeliveredExchange(order)) return isExchangeReceived(order);
+  if (!order.importedFromSheet) {
+    // Live orders ONLY count as finally received in stock when scanned or manually confirmed!
+    return isPhysicallyConfirmedReturn(order);
+  }
   const code = String(order.statut || '').toUpperCase();
   const n = normStr(`${order.statut || ''} ${order.statutLabel || ''}`);
   return code === 'RECU_PAR_CLIENT' || n.includes('recu par client');
@@ -214,11 +233,13 @@ export function ReturnsTab({
         const isReq = isDemandeRetourStep(o.statut, o.statutLabel);
         const isEx = isDeliveredExchange(o);
         const exOrig = isEx ? findOriginalDelivered(o) : null;
+        const carrierUnscanned = isCarrierRecuNotScanned(o);
         return {
           ...o,
           _ret: ret,
           _isExchange: isEx,
           _exchangeOrig: exOrig,
+          _isCarrierUnscanned: carrierUnscanned,
           _isFinalRecu: isFinalRecuParClient(o),
           _isExpedierClient: isExpedierVersClient(o),
           _isStuckRequested3d: isReq && !isFinalRecuParClient(o) && ret.daysWaiting >= 3
@@ -321,6 +342,7 @@ export function ReturnsTab({
     const expedierClientCount = returnOrders.filter(o => o._isExpedierClient && !o._isFinalRecu).length;
     const exchangesPendingCount = returnOrders.filter(o => o._isExchange && !o._isFinalRecu).length;
     const exchangesDoneCount = returnOrders.filter(o => o._isExchange && o._isFinalRecu).length;
+    const carrierUnscannedCount = returnOrders.filter(o => o._isCarrierUnscanned).length;
     const stuckRequested3dCount = returnOrders.filter(o => o._isStuckRequested3d).length;
     const delayedCount = returnOrders.filter(o => !o._isFinalRecu && o._ret.daysWaiting >= 5).length;
     const totalAmount = returnOrders.reduce((s, o) => s + (Number(o.prix) || 0), 0);
@@ -352,6 +374,7 @@ export function ReturnsTab({
       expedierClientCount,
       exchangesPendingCount,
       exchangesDoneCount,
+      carrierUnscannedCount,
       stuckRequested3dCount,
       delayedCount,
       totalAmount,
@@ -372,6 +395,7 @@ export function ReturnsTab({
       const lbl = normStr(`${o.statut || ''} ${o.statutLabel || ''}`);
 
       if (statusFilter === 'PENDING' && o._isFinalRecu) return false;
+      if (statusFilter === 'CARRIER_UNSCANNED' && !o._isCarrierUnscanned) return false;
       if (statusFilter === 'EXCHANGE_PENDING' && !(o._isExchange && !o._isFinalRecu)) return false;
       if (statusFilter === 'EXCHANGE_DONE' && !(o._isExchange && o._isFinalRecu)) return false;
       if (statusFilter === 'STUCK_REQ_3D' && !o._isStuckRequested3d) return false;
@@ -622,6 +646,41 @@ export function ReturnsTab({
 
       {activeView === 'list' && <>
 
+      {/* Urgent Warning Banner: Carrier marked "Reçu par client" but NOT scanned/confirmed by user */}
+      {kpis.carrierUnscannedCount > 0 && (
+        <div className="bg-amber-50 border-2 border-amber-400 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 animate-pulse">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-black text-amber-950">
+                ⚠️ ATTENTION : {kpis.carrierUnscannedCount} colis marqué{kpis.carrierUnscannedCount > 1 ? 's' : ''} "Reçu par client" par le transporteur mais NON SCANNÉ{kpis.carrierUnscannedCount > 1 ? 'S' : ''} par vous !
+              </h3>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Ces pièces ne sont PAS encore entrées dans votre Stock Restant. Scannez-les dès réception physique ou contactez le livreur.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setStatusFilter('CARRIER_UNSCANNED')}
+              className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-sm cursor-pointer"
+            >
+              Voir ({kpis.carrierUnscannedCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsScannerOpen(true)}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm cursor-pointer"
+            >
+              📷 Scanner
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Urgent Alert Banner: RETURN_REQUESTED > 3 days */}
       {kpis.stuckRequested3dCount > 0 && (
         <div className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
@@ -775,6 +834,7 @@ export function ReturnsTab({
           {[
             { id: 'ALL', label: `Tous (${returnOrders.length})` },
             { id: 'PENDING', label: `⏳ À recevoir (${kpis.pendingReceiveCount})` },
+            { id: 'CARRIER_UNSCANNED', label: `⚠️ Non scannés (${kpis.carrierUnscannedCount})` },
             { id: 'EXCHANGE_PENDING', label: `🔄 Échanges à récupérer (${kpis.exchangesPendingCount})` },
             { id: 'EXCHANGE_DONE', label: `✅ Échanges récupérés (${kpis.exchangesDoneCount})` },
             { id: 'STUCK_REQ_3D', label: `🚨 RETURN_REQUESTED +3j (${kpis.stuckRequested3dCount})` },
@@ -832,7 +892,9 @@ export function ReturnsTab({
                     <tr
                       key={order.id}
                       className={`hover:bg-slate-50/80 transition-colors ${
-                        order._isStuckRequested3d
+                        order._isCarrierUnscanned
+                          ? 'bg-amber-50/80'
+                          : order._isStuckRequested3d
                           ? 'bg-rose-50/70'
                           : order._isExpedierClient && !order._isFinalRecu
                           ? 'bg-amber-50/40'
@@ -887,6 +949,11 @@ export function ReturnsTab({
                             {isLocked && (
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black">
                                 <Lock className="w-2.5 h-2.5" /> Verrouillé
+                              </span>
+                            )}
+                            {order._isCarrierUnscanned && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-black animate-pulse">
+                                <AlertTriangle className="w-2.5 h-2.5" /> Non scanné par vous !
                               </span>
                             )}
                             {order._isStuckRequested3d && (

@@ -939,11 +939,11 @@ app.post('/api/returns/scan', requireAuth, (req, res) => {
     }
 
     const history = Array.isArray(order.trackingHistory) ? [...order.trackingHistory] : [];
-    const alreadyRecu =
-      String(order.statut || '').toUpperCase() === 'RECU_PAR_CLIENT' ||
-      history.some(h => h && (h.locked === true || h.stockRestored === true));
+    const alreadyPhysicallyConfirmed = history.some(
+      h => h && (h.locked === true || h.stockRestored === true || h.source === 'return_scan' || h.source === 'manual_confirm')
+    );
 
-    if (alreadyRecu) {
+    if (alreadyPhysicallyConfirmed) {
       return res.status(200).json({
         success: false,
         status: 'DUPLICATE',
