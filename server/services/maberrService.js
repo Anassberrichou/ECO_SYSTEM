@@ -145,13 +145,14 @@ class MaberrService {
       const body = response.data || {};
       if ((response.status === 200 || response.status === 201) && body.success) {
         const dn = body.delivery_note || {};
+        const addedParcels = body.added_parcels || dn.added_parcels || [];
         return {
           success: true,
-          ref: dn.delivery_note_ref || '',
-          id: dn.delivery_note_id || '',
-          parcelsCount: dn.parcels_count || 0,
-          addedParcels: dn.added_parcels || [],
-          message: body.message || `Bon de livraison Maberr ${dn.delivery_note_ref || ''} créé (${dn.parcels_count || 0} colis) !`
+          ref: dn.delivery_note_ref || body.delivery_note_ref || '',
+          id: dn.delivery_note_id || body.delivery_note_id || '',
+          parcelsCount: dn.parcels_count || addedParcels.length || 0,
+          addedParcels,
+          message: body.message || `Bon de livraison Maberr ${dn.delivery_note_ref || ''} créé (${dn.parcels_count || addedParcels.length || 0} colis) !`
         };
       }
       return {

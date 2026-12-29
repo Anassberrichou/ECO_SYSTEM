@@ -1379,13 +1379,29 @@ app.post('/api/forcelog/pickup', requireAuth, async (req, res) => {
 app.post('/api/maberr/delivery-note', requireAuth, async (req, res) => {
   try {
     const settings = db.getSettings();
-    const codes = Array.isArray(req.body?.parcel_codes) ? req.body.parcel_codes : [];
-    const result = await maberrService.createDeliveryNote(codes, settings);
+    const requestedCodes = Array.isArray(req.body?.parcel_codes) ? req.body.parcel_codes : [];
+    const localNewMaberrCodes = db
+      .getOrders()
+      .filter(
+        o =>
+          (o.transporteur || 'maberr') !== 'forcelog' &&
+          o.maberrSent &&
+          o.codeSuivi &&
+          !o.importedFromSheet &&
+          (String(o.statut || '').toUpperCase() === 'NEW_PARCEL' || String(o.statutLabel || '').includes('En Attente'))
+      )
+      .map(o => o.codeSuivi);
+
+    const result = await maberrService.createDeliveryNote(requestedCodes, settings);
     if (result.success) {
       const now = new Date().toISOString();
-      const addedCodes = (result.addedParcels || []).map(p => p.parcel_code).filter(Boolean);
-      for (const code of addedCodes) {
-        const ord = db.getOrders().find(o => o.codeSuivi === code);
+      const addedCodes = (result.addedParcels || [])
+        .map(p => (typeof p === 'string' ? p : (p.parcel_code || p.code || '')))
+        .filter(Boolean);
+      const finalCodes = addedCodes.length > 0 ? addedCodes : (requestedCodes.length > 0 ? requestedCodes : localNewMaberrCodes);
+
+      for (const code of finalCodes) {
+        const ord = db.getOrders().find(o => String(o.codeSuivi || '').toLowerCase() === String(code).toLowerCase());
         if (ord) {
           db.updateOrder(ord.id, {
             statut: 'WAITING_PICKUP',
@@ -1397,10 +1413,10 @@ app.post('/api/maberr/delivery-note', requireAuth, async (req, res) => {
       saveDeliveryNoteRecord({
         ref: result.ref || `BL-${result.id || Date.now()}`,
         carrier: 'maberr',
-        parcelCodes: addedCodes.length > 0 ? addedCodes : codes,
+        parcelCodes: finalCodes,
         createdBy: req.user?.username || 'admin'
       });
-      db.logAction('MABERR_DELIVERY_NOTE', `Bon de livraison Maberr ${result.ref} créé (${result.parcelsCount} colis).`);
+      db.logAction('MABERR_DELIVERY_NOTE', `Bon de livraison Maberr ${result.ref} créé (${finalCodes.length} colis).`);
     }
     res.status(result.success ? 200 : 400).json(result);
   } catch (err) {
