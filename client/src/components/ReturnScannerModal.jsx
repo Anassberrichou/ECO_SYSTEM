@@ -14,35 +14,66 @@ import {
 } from 'lucide-react';
 import { scanReturnParcel, undoReturnScan } from '../api';
 
-// Pure Web Audio API beep generator (zero external audio files needed)
-function playBeep(type = 'success') {
+// Pure Web Audio API chime + Speech Synthesis ("الحمد لله" on success, "Attention!" on duplicate/delivered/error)
+function speakVoice(text, lang = 'ar-SA') {
+  try {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = lang;
+    utter.rate = 1.05;
+    utter.pitch = 1.0;
+    utter.volume = 1.0;
+
+    const voices = window.speechSynthesis.getVoices?.() || [];
+    const match =
+      voices.find(v => v.lang?.toLowerCase().startsWith(lang.toLowerCase().slice(0, 2))) ||
+      null;
+    if (match) utter.voice = match;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // Ignore speech synthesis errors on unsupported browsers
+  }
+}
+
+function playScanSound(type = 'success', detail = '') {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const beepOnce = (freq, startOffset, duration) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type === 'error' ? 'sawtooth' : 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.18, ctx.currentTime + startOffset);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + duration);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(ctx.currentTime + startOffset);
-      osc.stop(ctx.currentTime + startOffset + duration);
-    };
+    if (AudioCtx) {
+      const ctx = new AudioCtx();
+      const tone = (freq, startOffset, duration, wave = 'sine', vol = 0.22) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = wave;
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(vol, ctx.currentTime + startOffset);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + startOffset);
+        osc.stop(ctx.currentTime + startOffset + duration);
+      };
 
-    if (type === 'success') {
-      beepOnce(920, 0, 0.14);
-      navigator.vibrate?.(110);
-    } else if (type === 'duplicate') {
-      beepOnce(540, 0, 0.11);
-      beepOnce(540, 0.15, 0.11);
-      navigator.vibrate?.([70, 50, 70]);
-    } else {
-      beepOnce(220, 0, 0.25);
-      navigator.vibrate?.(240);
+      if (type === 'success') {
+        // Pleasant "ting-ting!" chime + "الحمد لله"
+        tone(880, 0, 0.14, 'triangle', 0.22);
+        tone(1175, 0.11, 0.22, 'triangle', 0.24);
+        navigator.vibrate?.(120);
+        setTimeout(() => speakVoice('الحمد لله', 'ar-MA'), 160);
+      } else if (type === 'duplicate') {
+        // Urgent "Attention!" alarm beep + voice
+        tone(700, 0, 0.13, 'sawtooth', 0.22);
+        tone(440, 0.15, 0.15, 'sawtooth', 0.22);
+        tone(700, 0.32, 0.15, 'sawtooth', 0.22);
+        navigator.vibrate?.([90, 60, 90, 60, 90]);
+        setTimeout(() => speakVoice(detail || 'Attention ! Déjà scanné', 'fr-FR'), 250);
+      } else {
+        // Loud warning siren beep + "Attention!"
+        tone(620, 0, 0.15, 'sawtooth', 0.25);
+        tone(340, 0.17, 0.25, 'sawtooth', 0.25);
+        navigator.vibrate?.([140, 70, 180]);
+        setTimeout(() => speakVoice(detail || 'Attention ! Erreur colis', 'fr-FR'), 220);
+      }
     }
   } catch {
     // Ignore audio context restriction errors
@@ -97,7 +128,7 @@ export function ReturnScannerModal({ isOpen, onClose, onScanSuccess }) {
     try {
       const res = await scanReturnParcel(code);
       if (res.success && res.status === 'SCANNED') {
-        if (soundOnRef.current) playBeep('success');
+        if (soundOnRef.current) playScanSound('success');
         const item = {
           id: res.order?.id || `${code}_${now}`,
           orderId: res.order?.id,
@@ -112,14 +143,17 @@ export function ReturnScannerModal({ isOpen, onClose, onScanSuccess }) {
         setSessionItems(prev => [item, ...prev]);
         onScanSuccess?.();
       } else if (res.status === 'DUPLICATE') {
-        if (soundOnRef.current) playBeep('duplicate');
+        if (soundOnRef.current) playScanSound('duplicate', 'Attention ! Colis déjà scanné');
         setLastResult({ type: 'duplicate', message: res.message || `Déjà scanné (${code}) !` });
+      } else if (res.status === 'ALREADY_DELIVERED') {
+        if (soundOnRef.current) playScanSound('error', 'Attention ! Colis déjà livré');
+        setLastResult({ type: 'error', message: res.message || `Colis déjà livré (${code}) !` });
       } else {
-        if (soundOnRef.current) playBeep('error');
+        if (soundOnRef.current) playScanSound('error', 'Attention ! Colis introuvable');
         setLastResult({ type: 'error', message: res.message || `Colis "${code}" introuvable.` });
       }
     } catch (err) {
-      if (soundOnRef.current) playBeep('error');
+      if (soundOnRef.current) playScanSound('error', 'Attention ! Erreur connexion');
       setLastResult({ type: 'error', message: 'Erreur de connexion au serveur.' });
     } finally {
       processingRef.current = false;
