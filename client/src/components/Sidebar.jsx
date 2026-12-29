@@ -20,7 +20,8 @@ import {
   X,
   ChevronRight,
   Zap,
-  RotateCcw
+  RotateCcw,
+  FileText
 } from 'lucide-react';
 
 export function Sidebar({
@@ -41,6 +42,7 @@ export function Sidebar({
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, adminOnly: true },
     { id: 'leads', label: 'Leads', icon: Users, badge: stats?.kpis?.totalLeads },
     { id: 'orders', label: 'Commandes', icon: PackageCheck, badge: stats?.kpis?.totalOrders },
+    { id: 'bons', label: 'Gestion des Bons', icon: FileText },
     {
       id: 'returns',
       label: 'Retours',

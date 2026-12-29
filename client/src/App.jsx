@@ -3,6 +3,7 @@ import { Sidebar } from './components/Sidebar';
 import { DashboardTab } from './components/DashboardTab';
 import { LeadsTab } from './components/LeadsTab';
 import { OrdersTab } from './components/OrdersTab';
+import { DeliveryNotesTab } from './components/DeliveryNotesTab';
 import { ReturnsTab } from './components/ReturnsTab';
 import { ProductsTab } from './components/ProductsTab';
 import { CrmTab } from './components/CrmTab';
@@ -29,6 +30,7 @@ const TAB_TO_PATH = {
   dashboard: '/dashboard',
   leads: '/leads',
   orders: '/commandes',
+  bons: '/bons',
   returns: '/retours',
   products: '/produits',
   crm: '/clients',
@@ -44,6 +46,7 @@ const PATH_TO_TAB = {
   '/leads': 'leads',
   '/commandes': 'orders',
   '/orders': 'orders',
+  '/bons': 'bons',
   '/retours': 'returns',
   '/returns': 'returns',
   '/produits': 'products',
@@ -853,6 +856,14 @@ export function App() {
             sendingMaberr={sendingMaberr}
             syncing={syncing}
             currentUser={currentUser}
+            onShowToast={showToast}
+            onRefreshData={refreshLiveData}
+          />
+        )}
+
+        {currentTab === 'bons' && (
+          <DeliveryNotesTab
+            orders={orders}
             onShowToast={showToast}
             onRefreshData={refreshLiveData}
           />

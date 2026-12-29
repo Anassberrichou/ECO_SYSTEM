@@ -250,6 +250,11 @@ export async function createMaberrDeliveryNote(parcelCodes = []) {
   return res.json();
 }
 
+export async function fetchDeliveryNotes() {
+  const res = await authFetch(`${API_BASE}/delivery-notes`);
+  return res.json();
+}
+
 export async function sendDailyWhatsAppReportNow() {
   const res = await authFetch(`${API_BASE}/reports/send-daily-whatsapp`, {
     method: 'POST',

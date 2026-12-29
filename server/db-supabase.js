@@ -385,7 +385,8 @@ class SupabaseDatabase {
             dailyReportHour: s.dailyReportHour || '22:00',
             dailyReportPhones: s.dailyReportPhones || '',
             productCodePrefixes: s.productCodePrefixes || {},
-            agentCodeVault: s.agentCodeVault || {}
+            agentCodeVault: s.agentCodeVault || {},
+            deliveryNotes: Array.isArray(s.deliveryNotes) ? s.deliveryNotes : []
           }
         },
         create: {
@@ -414,7 +415,8 @@ class SupabaseDatabase {
             dailyReportHour: s.dailyReportHour || '22:00',
             dailyReportPhones: s.dailyReportPhones || '',
             productCodePrefixes: s.productCodePrefixes || {},
-            agentCodeVault: s.agentCodeVault || {}
+            agentCodeVault: s.agentCodeVault || {},
+            deliveryNotes: Array.isArray(s.deliveryNotes) ? s.deliveryNotes : []
           }
         }
       })

@@ -39,6 +39,7 @@ export function TopHeader({
     dashboard: { title: "Tableau de Bord", subtitle: "Vue d'ensemble de vos performances e-commerce COD" },
     leads: { title: "Gestion des Leads", subtitle: "Confirmation téléphonique & relances WhatsApp" },
     orders: { title: "Expéditions & Livraisons", subtitle: "Suivi en direct Maberr Express & Forcelog" },
+    bons: { title: "Gestion des Bons", subtitle: "Bons de livraison Maberr & Ramassage Forcelog" },
     returns: { title: "Gestion des Retours", subtitle: "Suivi des retours, alertes > 3j et réception en stock" },
     products: { title: "Catalogue Produits", subtitle: "Gestion des variantes, stock et prix de vente" },
     crm: { title: "Relations Clients (CRM)", subtitle: "Historique d'achat, score fidélité et segmentation" },

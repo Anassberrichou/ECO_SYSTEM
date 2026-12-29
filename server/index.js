@@ -1239,6 +1239,75 @@ app.post('/api/orders/bulk-sync-maberr', async (req, res) => {
   }
 });
 
+function saveDeliveryNoteRecord({ ref, carrier, parcelCodes, createdBy }) {
+  const settings = db.getSettings();
+  const existing = Array.isArray(settings.deliveryNotes) ? settings.deliveryNotes : [];
+  const note = {
+    id: 'bn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+    ref: String(ref || `${carrier === 'forcelog' ? 'FL' : 'BL'}-${Date.now()}`),
+    carrier: carrier === 'forcelog' ? 'forcelog' : 'maberr',
+    createdAt: new Date().toISOString(),
+    parcelCodes: Array.isArray(parcelCodes) ? parcelCodes : [],
+    createdBy: createdBy || 'admin'
+  };
+  db.updateSettings({ deliveryNotes: [note, ...existing] });
+  return note;
+}
+
+app.get('/api/delivery-notes', (req, res) => {
+  try {
+    const settings = db.getSettings();
+    const notes = Array.isArray(settings.deliveryNotes) ? settings.deliveryNotes : [];
+    const orders = db.getOrders();
+    const orderByCode = {};
+    for (const o of orders) {
+      if (o.codeSuivi) orderByCode[String(o.codeSuivi).trim().toLowerCase()] = o;
+    }
+
+    const enriched = notes.map(n => {
+      const parcels = (n.parcelCodes || []).map(code => {
+        const o = orderByCode[String(code).trim().toLowerCase()];
+        return o || { codeSuivi: code, destinataire: '—', statut: 'UNKNOWN', statutLabel: 'Inconnu', prix: 0 };
+      });
+      const totalCount = parcels.length;
+      let deliveredCount = 0;
+      let returnedCount = 0;
+      let pickedUpOrBeyond = 0;
+      let totalCOD = 0;
+
+      for (const p of parcels) {
+        totalCOD += Number(p.prix) || 0;
+        const st = String(p.statut || '').toUpperCase();
+        const lbl = String(p.statutLabel || '').toLowerCase();
+        if (st.includes('DELIVERED') || lbl.includes('livré') || lbl.includes('livre')) {
+          deliveredCount++;
+          pickedUpOrBeyond++;
+        } else if (st.includes('RETURN') || st === 'RECU_PAR_CLIENT' || lbl.includes('retour') || lbl.includes('reçu par client')) {
+          returnedCount++;
+          pickedUpOrBeyond++;
+        } else if (st !== 'NEW_PARCEL' && st !== 'WAITING_PICKUP' && !lbl.includes('en attente') && !lbl.includes('ramassage en cours')) {
+          pickedUpOrBeyond++;
+        }
+      }
+
+      const bonStatus = pickedUpOrBeyond > 0 ? 'REÇU' : 'NOUVEAU';
+      return {
+        ...n,
+        totalCount,
+        deliveredCount,
+        returnedCount,
+        totalCOD,
+        bonStatus,
+        parcels
+      };
+    });
+
+    res.json({ success: true, data: enriched });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // ─── FORCELOG STICKER PDF & PICKUP + MABERR DELIVERY NOTE ───
 app.get('/api/forcelog/label/:code', async (req, res) => {
   try {
@@ -1293,6 +1362,12 @@ app.post('/api/forcelog/pickup', requireAuth, async (req, res) => {
           });
         }
       }
+      saveDeliveryNoteRecord({
+        ref: `FL-${result.pickupId || Date.now()}`,
+        carrier: 'forcelog',
+        parcelCodes: codes,
+        createdBy: req.user?.username || 'admin'
+      });
       db.logAction('FORCELOG_PICKUP', `Bon de ramassage Forcelog #${result.pickupId} créé (${codes.length} colis).`);
     }
     res.status(result.success ? 200 : 400).json({ ...result, count: codes.length });
@@ -1319,6 +1394,12 @@ app.post('/api/maberr/delivery-note', requireAuth, async (req, res) => {
           });
         }
       }
+      saveDeliveryNoteRecord({
+        ref: result.ref || `BL-${result.id || Date.now()}`,
+        carrier: 'maberr',
+        parcelCodes: addedCodes.length > 0 ? addedCodes : codes,
+        createdBy: req.user?.username || 'admin'
+      });
       db.logAction('MABERR_DELIVERY_NOTE', `Bon de livraison Maberr ${result.ref} créé (${result.parcelsCount} colis).`);
     }
     res.status(result.success ? 200 : 400).json(result);
