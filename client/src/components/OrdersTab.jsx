@@ -204,6 +204,13 @@ export function OrdersTab({
   }, [filteredOrders]);
 
   const unsentCount = orders.filter((o) => o.confirmation === 'Valider' && !o.maberrSent).length;
+  const isWaitingNewParcel = (o) => {
+    const st = String(o.statut || '').toUpperCase();
+    const lbl = String(o.statutLabel || '');
+    return o.maberrSent && o.codeSuivi && !o.importedFromSheet && (st === 'NEW_PARCEL' || lbl.includes('En Attente'));
+  };
+  const maberrBonCount = orders.filter((o) => (o.transporteur || 'maberr') !== 'forcelog' && isWaitingNewParcel(o)).length;
+  const forcelogBonCount = orders.filter((o) => o.transporteur === 'forcelog' && isWaitingNewParcel(o)).length;
 
   // Toggle selection
   const handleToggleSelectAll = () => {
@@ -335,7 +342,7 @@ export function OrdersTab({
           {/* Create Maberr Delivery Note */}
           <button
             onClick={async () => {
-              if (!window.confirm('Créer un Bon de Livraison officiel Maberr pour tous les colis "En Attente (NEW_PARCEL)" ?')) return;
+              if (!window.confirm(`Créer un Bon de Livraison officiel Maberr pour les ${maberrBonCount} colis "En Attente (NEW_PARCEL)" ?`)) return;
               setCreatingBon('maberr');
               try {
                 const res = await createMaberrDeliveryNote();
@@ -345,18 +352,18 @@ export function OrdersTab({
                 setCreatingBon(null);
               }
             }}
-            disabled={creatingBon === 'maberr'}
+            disabled={creatingBon === 'maberr' || maberrBonCount === 0}
             title="Regrouper tous les colis NEW_PARCEL Maberr dans un Bon de Livraison officiel"
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold text-xs transition-all cursor-pointer disabled:opacity-50"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold text-xs transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Package className="w-3.5 h-3.5" />
-            <span>{creatingBon === 'maberr' ? '...' : '📦 Bon Maberr'}</span>
+            <span>{creatingBon === 'maberr' ? '...' : `📦 Bon Maberr (${maberrBonCount})`}</span>
           </button>
 
           {/* Create Forcelog Pickup Note */}
           <button
             onClick={async () => {
-              if (!window.confirm('Créer un Bon de Ramassage officiel Forcelog pour tous les colis Forcelog "En Attente (NEW_PARCEL)" ?')) return;
+              if (!window.confirm(`Créer un Bon de Ramassage officiel Forcelog pour les ${forcelogBonCount} colis Forcelog "En Attente (NEW_PARCEL)" ?`)) return;
               setCreatingBon('forcelog');
               try {
                 const res = await createForcelogPickup();
@@ -366,12 +373,12 @@ export function OrdersTab({
                 setCreatingBon(null);
               }
             }}
-            disabled={creatingBon === 'forcelog'}
+            disabled={creatingBon === 'forcelog' || forcelogBonCount === 0}
             title="Créer un Bon de Ramassage officiel Forcelog pour tous les colis NEW_PARCEL"
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-bold text-xs transition-all cursor-pointer disabled:opacity-50"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-bold text-xs transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Package className="w-3.5 h-3.5" />
-            <span>{creatingBon === 'forcelog' ? '...' : '📦 Bon Forcelog'}</span>
+            <span>{creatingBon === 'forcelog' ? '...' : `📦 Bon Forcelog (${forcelogBonCount})`}</span>
           </button>
 
           {/* Sync all */}
