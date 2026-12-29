@@ -206,6 +206,23 @@ export async function confirmReturnReceived(orderId) {
   return res.json();
 }
 
+export async function scanReturnParcel(code) {
+  const res = await authFetch(`${API_BASE}/returns/scan`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  return res.json();
+}
+
+export async function undoReturnScan(orderId) {
+  const res = await authFetch(`${API_BASE}/returns/scan/${orderId}/undo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  return res.json();
+}
+
 export async function sendOrderToMaberr(id) {
   const res = await authFetch(`${API_BASE}/orders/${id}/send-maberr`, { method: 'POST' });
   return res.json();

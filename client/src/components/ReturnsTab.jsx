@@ -12,11 +12,15 @@ import {
   ShieldAlert,
   RefreshCw,
   Calendar,
-  Filter
+  Filter,
+  Camera,
+  History,
+  Undo2
 } from 'lucide-react';
 import { DateFilterBar } from './DateFilterBar';
 import { filterByDate, formatDateFR, parseDateOrCreatedAtToTime } from '../utils/dateUtils';
 import { StatusBadge } from './StatusBadge';
+import { ReturnScannerModal } from './ReturnScannerModal';
 
 // Classify whether a status/label belongs to return flow
 function normStr(s) {
@@ -145,10 +149,14 @@ function extractReturnDates(order) {
 export function ReturnsTab({
   orders = [],
   onConfirmReturnReceived,
+  onUndoReturnScan,
+  onRefreshData,
   onSyncOrder,
   onAddBlacklist,
   onShowToast
 }) {
+  const [activeView, setActiveView] = useState('list'); // 'list' | 'scans'
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [carrierFilter, setCarrierFilter] = useState('ALL');
@@ -187,6 +195,79 @@ export function ReturnsTab({
     }
     return Object.values(map);
   }, [returnOrders]);
+
+  // Persistent Daily Scan History (grouped by YYYY-MM-DD from Supabase trackingHistory)
+  const dailyScanHistory = useMemo(() => {
+    const byDay = {};
+    for (const o of orders || []) {
+      const hist = Array.isArray(o.trackingHistory) ? o.trackingHistory : [];
+      const scanStep = [...hist].reverse().find(
+        h => h && (h.source === 'return_scan' || h.source === 'manual_confirm')
+      );
+      if (!scanStep) continue;
+      const rawDate = scanStep.date || o.lastSync || o.date || o.createdAt;
+      const dayKey = rawDate ? new Date(rawDate).toISOString().slice(0, 10) : 'Inconnu';
+      const timeStr = rawDate
+        ? new Date(rawDate).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+        : '';
+
+      if (!byDay[dayKey]) {
+        byDay[dayKey] = {
+          dayKey,
+          totalParcels: 0,
+          totalPieces: 0,
+          variants: {},
+          items: []
+        };
+      }
+      const qty = Math.max(1, Number(o.quantite) || 1);
+      const prod = (o.marchandise || 'Produit').trim().toUpperCase();
+      const rawVar = (o.variante || 'Standard').trim();
+      byDay[dayKey].totalParcels += 1;
+      byDay[dayKey].totalPieces += qty;
+
+      // Split multi-variant orders cleanly (e.g. "Rouge/41, Noir/41")
+      const varTokens = rawVar.split(/[,;\n+]+/).map(v => v.trim()).filter(Boolean);
+      if (varTokens.length > 1) {
+        varTokens.forEach(vt => {
+          const vk = `${prod} • ${vt}`;
+          byDay[dayKey].variants[vk] = (byDay[dayKey].variants[vk] || 0) + 1;
+        });
+      } else {
+        const vk = `${prod} • ${rawVar}`;
+        byDay[dayKey].variants[vk] = (byDay[dayKey].variants[vk] || 0) + qty;
+      }
+
+      byDay[dayKey].items.push({
+        orderId: o.id,
+        codeSuivi: o.codeSuivi,
+        destinataire: o.destinataire,
+        telephone: o.telephone,
+        produit: prod,
+        variante: rawVar,
+        qty,
+        time: timeStr,
+        ts: rawDate ? new Date(rawDate).getTime() : 0,
+        by: scanStep.by || 'admin',
+        source: scanStep.source
+      });
+    }
+
+    return Object.values(byDay)
+      .sort((a, b) => b.dayKey.localeCompare(a.dayKey))
+      .map(d => ({
+        ...d,
+        items: d.items.sort((a, b) => b.ts - a.ts),
+        variantList: Object.entries(d.variants)
+          .map(([label, qty]) => ({ label, qty }))
+          .sort((a, b) => b.qty - a.qty)
+      }));
+  }, [orders]);
+
+  const totalScannedParcels = useMemo(
+    () => dailyScanHistory.reduce((s, d) => s + d.totalParcels, 0),
+    [dailyScanHistory]
+  );
 
   // Global KPIs
   const kpis = useMemo(() => {
@@ -327,16 +408,149 @@ export function ReturnsTab({
           </p>
         </div>
 
-        {kpis.expedierClientCount > 0 && (
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <button
-            onClick={() => setStatusFilter('EXPEDIER_CLIENT')}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-md shadow-amber-500/20 cursor-pointer"
+            type="button"
+            onClick={() => setIsScannerOpen(true)}
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 cursor-pointer"
           >
-            <PackageCheck className="w-4 h-4" />
-            <span>{kpis.expedierClientCount} "Expédier vers client" à confirmer</span>
+            <Camera className="w-4 h-4" />
+            <span>📷 Scanner Retours</span>
           </button>
-        )}
+
+          {kpis.expedierClientCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('list');
+                setStatusFilter('EXPEDIER_CLIENT');
+              }}
+              className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-md shadow-amber-500/20 cursor-pointer"
+            >
+              <PackageCheck className="w-4 h-4" />
+              <span>{kpis.expedierClientCount} à confirmer</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* View Switcher: Liste Retours vs Historique Scans par Jour */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveView('list')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeView === 'list'
+              ? 'bg-slate-900 text-white shadow-sm'
+              : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>Liste des Retours ({returnOrders.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveView('scans')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeView === 'scans'
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <History className="w-3.5 h-3.5" />
+          <span>Historique des Scans par Jour ({totalScannedParcels})</span>
+        </button>
+      </div>
+
+      {/* SUB-VIEW 2: DAILY SCAN HISTORY */}
+      {activeView === 'scans' && (
+        <div className="space-y-4">
+          {dailyScanHistory.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center space-y-3">
+              <Camera className="w-10 h-10 text-slate-300 mx-auto" />
+              <p className="text-sm font-bold text-slate-600">Aucun retour scanné pour le moment.</p>
+              <button
+                type="button"
+                onClick={() => setIsScannerOpen(true)}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+              >
+                📷 Ouvrir le Scanner Retours
+              </button>
+            </div>
+          ) : (
+            dailyScanHistory.map((day) => (
+              <div key={day.dayKey} className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                {/* Day Header */}
+                <div className="px-5 py-3.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Calendar className="w-4 h-4 text-emerald-400" />
+                    <span className="font-black text-sm">{formatDateFR(day.dayKey)}</span>
+                    <span className="text-[11px] bg-white/15 px-2.5 py-0.5 rounded-full font-bold">
+                      {day.totalParcels} colis scanné{day.totalParcels > 1 ? 's' : ''}
+                    </span>
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-emerald-500 text-white text-xs font-black">
+                    +{day.totalPieces} pièce{day.totalPieces > 1 ? 's' : ''} entrée{day.totalPieces > 1 ? 's' : ''} en stock
+                  </span>
+                </div>
+
+                {/* Variants Summary Pills for that Day */}
+                <div className="px-5 py-3 bg-emerald-50/60 border-b border-emerald-100 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-black text-emerald-900 uppercase">Variantes rentrées :</span>
+                  {day.variantList.map(v => (
+                    <span
+                      key={v.label}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-emerald-200 text-xs font-bold text-slate-800"
+                    >
+                      {v.label} <strong className="text-emerald-700 font-mono">+{v.qty}</strong>
+                    </span>
+                  ))}
+                </div>
+
+                {/* Scanned Parcels List */}
+                <div className="divide-y divide-slate-100">
+                  {day.items.map(it => (
+                    <div key={it.orderId} className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs hover:bg-slate-50/80">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="font-mono text-[11px] text-slate-400">{it.time || '—'}</span>
+                        <span className="font-mono font-black text-slate-900">{it.codeSuivi}</span>
+                        <span className="font-bold text-slate-800">{it.produit}</span>
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                          {it.variante}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-mono font-black">
+                          +{it.qty}
+                        </span>
+                        <span className="text-slate-500">• {it.destinataire}</span>
+                        <span className="text-[10px] text-slate-400">
+                          ({it.source === 'return_scan' ? '📷 Scan' : '✅ Manuel'} par {it.by})
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Annuler ce scan pour ${it.codeSuivi} (${it.produit} ${it.variante}) et retirer +${it.qty} du stock ?`)) {
+                            onUndoReturnScan?.(it.orderId);
+                          }
+                        }}
+                        title="Annuler en cas d'erreur"
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] cursor-pointer"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                        <span>Annuler</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {activeView === 'list' && <>
 
       {/* Urgent Alert Banner: RETURN_REQUESTED > 3 days */}
       {kpis.stuckRequested3dCount > 0 && (
@@ -783,6 +997,14 @@ export function ReturnsTab({
           })
         )}
       </div>
+      </>}
+
+      {/* Camera / Barcode Scanner Modal */}
+      <ReturnScannerModal
+        isOpen={isScannerOpen}
+        onClose={() => setIsScannerOpen(false)}
+        onScanSuccess={() => onRefreshData?.()}
+      />
     </div>
   );
 }

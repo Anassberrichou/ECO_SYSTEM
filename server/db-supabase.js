@@ -1008,7 +1008,7 @@ class SupabaseDatabase {
     return updated;
   }
 
-  restoreInventoryForOrder(order) {
+  restoreInventoryForOrder(order, multiplier = 1) {
     if (!order) return { restoredCount: 0, items: [] };
     const normText = (s) =>
       String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
@@ -1043,9 +1043,8 @@ class SupabaseDatabase {
       if (!matchesProduct(order.marchandise, item.produit)) continue;
       const qty = getMatchedQty(order.variante, item.variante, order.quantite);
       if (qty > 0) {
-        this.updateInventoryItem(item.id, {
-          stockInitial: (Number(item.stockInitial) || 0) + qty
-        });
+        const nextBase = Math.max(0, (Number(item.stockInitial) || 0) + qty * multiplier);
+        this.updateInventoryItem(item.id, { stockInitial: nextBase });
         restoredCount += qty;
         restoredItems.push({ produit: item.produit, variante: item.variante, qty });
       }

@@ -651,6 +651,20 @@ export function App() {
     }
   };
 
+  const handleUndoReturnScan = async (orderId) => {
+    try {
+      const res = await api.undoReturnScan(orderId);
+      if (res.success) {
+        showToast('success', `↩️ ${res.message || 'Scan annulé et stock corrigé.'}`);
+        loadAllData();
+      } else {
+        showToast('error', res.message || "Erreur lors de l'annulation");
+      }
+    } catch (e) {
+      showToast('error', 'Erreur connexion serveur');
+    }
+  };
+
   // Handlers for Team
   const handleAddTeamMember = async (memberData) => {
     try {
@@ -817,6 +831,8 @@ export function App() {
           <ReturnsTab
             orders={orders}
             onConfirmReturnReceived={handleConfirmReturnReceived}
+            onUndoReturnScan={handleUndoReturnScan}
+            onRefreshData={refreshLiveData}
             onSyncOrder={handleSyncOrder}
             onAddBlacklist={(entry) => api.addToBlacklist(entry)}
             onShowToast={showToast}

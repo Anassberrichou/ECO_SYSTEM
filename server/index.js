@@ -810,6 +810,152 @@ app.post('/api/orders/:id/confirm-return-received', requireAuth, (req, res) => {
   }
 });
 
+// Scan a returned parcel barcode/QR code -> confirm "Reçu par client", lock status, return to Stock Restant
+app.post('/api/returns/scan', requireAuth, (req, res) => {
+  try {
+    const rawCode = String(req.body?.code || '').trim();
+    if (!rawCode) {
+      return res.status(400).json({ success: false, status: 'INVALID', message: 'Code-barres vide.' });
+    }
+
+    const cleanCode = rawCode.replace(/\s+/g, '');
+    const lowerCode = cleanCode.toLowerCase();
+    const orders = db.getOrders();
+
+    // Match exact codeSuivi first, then fallback if barcode is a URL containing the codeSuivi
+    let order = orders.find(o => String(o.codeSuivi || '').trim().toLowerCase() === lowerCode);
+    if (!order) {
+      order = orders.find(o => {
+        const c = String(o.codeSuivi || '').trim().toLowerCase();
+        return c.length >= 4 && lowerCode.includes(c);
+      });
+    }
+
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        status: 'NOT_FOUND',
+        code: rawCode,
+        message: `Colis "${rawCode}" introuvable dans les commandes.`
+      });
+    }
+
+    const history = Array.isArray(order.trackingHistory) ? [...order.trackingHistory] : [];
+    const alreadyRecu =
+      String(order.statut || '').toUpperCase() === 'RECU_PAR_CLIENT' ||
+      history.some(h => h && (h.locked === true || h.stockRestored === true));
+
+    if (alreadyRecu) {
+      return res.status(200).json({
+        success: false,
+        status: 'DUPLICATE',
+        code: order.codeSuivi,
+        message: `Déjà scanné / déjà remis en stock (${order.codeSuivi}) !`,
+        order
+      });
+    }
+
+    const stUpper = String(order.statut || '').toUpperCase();
+    const stLbl = String(order.statutLabel || '').toLowerCase();
+    if (stUpper === 'DELIVERED' || stLbl.includes('livré') || stLbl.includes('livre')) {
+      return res.status(400).json({
+        success: false,
+        status: 'ALREADY_DELIVERED',
+        code: order.codeSuivi,
+        message: `Attention : ${order.codeSuivi} est marqué "Livré" (pas un retour) !`,
+        order
+      });
+    }
+
+    const now = new Date().toISOString();
+    const prevStatut = order.statut || 'RETURNED';
+    const prevStatutLabel = order.statutLabel || prevStatut;
+
+    let restoredInfo = { restoredCount: 0, items: [] };
+    if (order.importedFromSheet && typeof db.restoreInventoryForOrder === 'function') {
+      restoredInfo = db.restoreInventoryForOrder(order, 1);
+    }
+
+    history.push({
+      status: 'RECU_PAR_CLIENT',
+      label: 'Reçu par client',
+      date: now,
+      locked: true,
+      stockRestored: true,
+      importedStockAdded: restoredInfo.restoredCount > 0,
+      prevStatut,
+      prevStatutLabel,
+      source: 'return_scan',
+      by: req.user?.username || 'admin'
+    });
+
+    const updated = db.updateOrder(order.id, {
+      statut: 'RECU_PAR_CLIENT',
+      statutLabel: 'Reçu par client',
+      lastSync: now,
+      trackingHistory: history
+    });
+
+    db.logAction(
+      'RETURN_SCANNED',
+      `📷 Scan Retour: ${order.codeSuivi} (${order.marchandise || ''} ${order.variante || ''} x${order.quantite || 1}) remis en stock par ${req.user?.username || 'admin'}`
+    );
+
+    res.json({
+      success: true,
+      status: 'SCANNED',
+      code: order.codeSuivi,
+      qty: Number(order.quantite) || 1,
+      order: updated,
+      stockRestored: restoredInfo,
+      message: `✅ ${order.codeSuivi} — ${order.marchandise || ''} (${order.variante || 'Standard'}) ➜ +${order.quantite || 1} Stock Restant`
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, status: 'ERROR', message: err.message });
+  }
+});
+
+// Undo a scanned/confirmed return in case of mistake
+app.post('/api/returns/scan/:orderId/undo', requireAuth, (req, res) => {
+  try {
+    const order = db.getOrderById(req.params.orderId);
+    if (!order) return res.status(404).json({ success: false, message: 'Commande introuvable.' });
+
+    const history = Array.isArray(order.trackingHistory) ? [...order.trackingHistory] : [];
+    const scanIdx = [...history].reverse().findIndex(h => h && (h.source === 'return_scan' || h.source === 'manual_confirm'));
+    if (scanIdx === -1) {
+      return res.status(400).json({ success: false, message: 'Aucun scan à annuler pour cette commande.' });
+    }
+    const realIdx = history.length - 1 - scanIdx;
+    const scanEntry = history[realIdx];
+
+    // If imported stock was explicitly incremented on scan, subtract it back
+    if (scanEntry.importedStockAdded && typeof db.restoreInventoryForOrder === 'function') {
+      db.restoreInventoryForOrder(order, -1);
+    }
+
+    history.splice(realIdx, 1);
+    const prevStatut = scanEntry.prevStatut || 'EXPEDIER_VERS_CLIENT';
+    const prevStatutLabel = scanEntry.prevStatutLabel || 'Expédier vers client';
+
+    const updated = db.updateOrder(order.id, {
+      statut: prevStatut,
+      statutLabel: prevStatutLabel,
+      lastSync: new Date().toISOString(),
+      trackingHistory: history
+    });
+
+    db.logAction(
+      'RETURN_SCAN_UNDONE',
+      `↩️ Annulation scan retour: ${order.codeSuivi} remis à "${prevStatutLabel}" par ${req.user?.username || 'admin'}`
+    );
+
+    res.json({ success: true, data: updated, message: `Scan annulé pour ${order.codeSuivi}.` });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // Sync single order tracking with its carrier (Maberr or Forcelog)
 app.post('/api/orders/:id/sync', async (req, res) => {
   try {
