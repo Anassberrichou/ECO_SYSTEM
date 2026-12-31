@@ -2180,46 +2180,59 @@ async function syncMetaAdsToDb(options = {}) {
 
   if (!result.success) return result;
 
-  // Upsert each daily campaign spend row into Finances (expenses) — zero duplicates
+  // Remove any legacy daily-spend meta_ rows (keep ONLY PAID payment rows meta_pay_*)
+  for (const existing of [...db.getExpenses()]) {
+    const eid = String(existing.id || '');
+    if (eid.startsWith('meta_') && !eid.startsWith('meta_pay_')) {
+      db.deleteExpense(eid);
+    }
+  }
+
+  // Upsert ONLY PAID billing charges (Payment Status = PAID) into Finances (expenses) — zero duplicates
   let upsertedCount = 0;
-  for (const row of result.dailyRows) {
-    if (row.spendMad <= 0) continue;
-    const descParts = [row.campaignName];
-    if (row.results > 0) {
-      descParts.push(`${row.results} ${row.resultType || 'résultats'} (${row.cplMad} DH/rés.)`);
-    }
-    if (row.currency !== 'MAD') {
-      descParts.push(`${row.spendNative} ${row.currency}`);
-    }
+  for (const pay of result.paidPayments || []) {
+    if (pay.status !== 'PAID' || pay.amountMad <= 0) continue;
+    const descParts = ['Paiement Meta Ads (PAID)'];
+    if (pay.currency !== 'MAD') descParts.push(`${pay.amountNative} ${pay.currency}`);
+    if (pay.paymentMethod) descParts.push(pay.paymentMethod);
+    descParts.push(`Tx: ${pay.transactionId}`);
+
     db.upsertExpense({
-      id: row.id,
-      date: row.date,
+      id: pay.id,
+      date: pay.date,
       type: 'ADS spent',
-      source: 'Meta Ads API',
-      montant: row.spendMad,
+      source: 'Meta Ads (Paid)',
+      montant: pay.amountMad,
       description: descParts.join(' • '),
-      produit: row.produit === 'Non assigné' ? '' : row.produit
+      produit: ''
     });
     upsertedCount++;
   }
 
-  // Merge new dailyRows with any older cached rows outside this sync window
+  // Merge new dailyRows & paidPayments with older cached rows outside this sync window
   const prevDaily = Array.isArray(settings.metaAdsData?.dailyRows) ? settings.metaAdsData.dailyRows : [];
   const mergedMap = new Map();
   for (const oldRow of prevDaily) mergedMap.set(oldRow.id, oldRow);
   for (const newRow of result.dailyRows) mergedMap.set(newRow.id, newRow);
   const mergedDaily = Array.from(mergedMap.values()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
 
+  const prevPays = Array.isArray(settings.metaAdsData?.paidPayments) ? settings.metaAdsData.paidPayments : [];
+  const payMap = new Map();
+  for (const p of prevPays) payMap.set(p.id, p);
+  for (const p of result.paidPayments || []) payMap.set(p.id, p);
+  const mergedPayments = Array.from(payMap.values()).sort((a, b) => String(b.eventTime || b.date).localeCompare(String(a.eventTime || a.date)));
+
   const metaAdsData = {
     syncedAt: result.syncedAt,
     range: result.range,
     accounts: result.accounts,
     campaigns: result.campaigns,
-    dailyRows: mergedDaily.slice(0, 1500)
+    dailyRows: mergedDaily.slice(0, 1500),
+    paidPayments: mergedPayments.slice(0, 500)
   };
 
   db.updateSettings({ metaAdsData });
-  db.logAction('META_ADS_SYNC', `Sync Meta Ads (${result.range.since} → ${result.range.until}): ${result.campaigns.length} campagnes, ${upsertedCount} lignes mises à jour.`);
+  db.logAction('META_ADS_SYNC', `Sync Meta Ads (${result.range.since} → ${result.range.until}): ${result.campaigns.length} campagnes, ${upsertedCount} paiement(s) PAID entrés dans Finances.`);
 
   return {
     ...result,

@@ -15,7 +15,8 @@ import {
   Settings,
   ArrowUpRight,
   Flame,
-  Wallet
+  Wallet,
+  CreditCard
 } from 'lucide-react';
 import { DateFilterBar } from './DateFilterBar';
 import { filterByDate, getOrderCandidateDates } from '../utils/dateUtils';
@@ -68,7 +69,7 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
       if (res.success) {
         setMetaConfigured(true);
         setMetaData(res.metaAdsData || null);
-        const msg = `✅ Meta Ads synchronisé (${days}j) : ${res.campaigns?.length || 0} campagnes • ${res.upsertedCount || 0} lignes dans Finances`;
+        const msg = `✅ Meta Ads synchronisé (${days}j) : ${res.campaigns?.length || 0} campagnes • ${res.upsertedCount || 0} paiement(s) PAID entrés dans Finances`;
         setStatusMessage({ type: 'success', text: msg });
         if (onShowToast) onShowToast('success', msg);
       } else {
@@ -133,6 +134,15 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
     const rows = Array.isArray(metaData?.dailyRows) ? metaData.dailyRows : [];
     return filterByDate(rows, dateFilter, exactDate, customStart, customEnd, r => [r.date]);
   }, [metaData, dateFilter, exactDate, customStart, customEnd]);
+
+  const filteredPaidPayments = useMemo(() => {
+    const pays = Array.isArray(metaData?.paidPayments) ? metaData.paidPayments : [];
+    return filterByDate(pays, dateFilter, exactDate, customStart, customEnd, p => [p.date, p.eventTime]);
+  }, [metaData, dateFilter, exactDate, customStart, customEnd]);
+
+  const totalPaidMad = useMemo(() => {
+    return Math.round(filteredPaidPayments.reduce((s, p) => s + (Number(p.amountMad) || 0), 0) * 100) / 100;
+  }, [filteredPaidPayments]);
 
   // Per-Campaign aggregated stats
   const campaignStats = useMemo(() => {
@@ -770,6 +780,74 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
                           {c.cpl} DH
                         </span>
                       ) : '—'}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* SECTION 3: PAIEMENTS META (PAID UNIQUEMENT -> SYNCHRONISÉS DANS FINANCES) */}
+      <div className="bg-white rounded-2xl border border-emerald-200/80 shadow-xs overflow-hidden">
+        <div className="p-5 border-b border-slate-100 bg-gradient-to-r from-emerald-50/60 via-white to-blue-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+              <CreditCard className="w-5 h-5 text-emerald-600" />
+              Paiements Meta Prélevés — Statut PAID uniquement ({filteredPaidPayments.length})
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Seuls les paiements avec le statut <strong>PAID</strong> (réellement prélevés sur votre carte) sont enregistrés automatiquement dans <strong>Finances → ADS spent</strong>.
+            </p>
+          </div>
+          <div className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-right shrink-0 shadow-xs">
+            <div className="text-[10px] font-bold uppercase text-emerald-100">Total Prélevé (PAID)</div>
+            <div className="text-lg font-black">{totalPaidMad.toLocaleString()} DH</div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 uppercase tracking-wider text-[10px]">
+              <tr>
+                <th className="py-3 px-4">Date & Heure</th>
+                <th className="py-3 px-3">Statut Paiement</th>
+                <th className="py-3 px-3">Carte / Méthode</th>
+                <th className="py-3 px-3">Transaction ID</th>
+                <th className="py-3 px-3 text-right">Montant Devise</th>
+                <th className="py-3 px-4 text-right">Montant Finances (DH)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 font-medium">
+              {filteredPaidPayments.length === 0 ? (
+                <tr>
+                  <td colSpan="6" className="py-8 text-center text-slate-400">
+                    Aucun paiement PAID détecté sur cette période. Cliquez sur <strong>Sync 30j</strong> ou <strong>90j</strong>.
+                  </td>
+                </tr>
+              ) : (
+                filteredPaidPayments.map(p => (
+                  <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
+                    <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">
+                      {p.eventTime ? new Date(p.eventTime).toLocaleString('fr-FR') : p.date}
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        <CheckCircle2 className="w-3 h-3" /> PAID • Dans Finances
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-slate-700 font-bold whitespace-nowrap">
+                      {p.paymentMethod || p.accountName || '—'}
+                    </td>
+                    <td className="py-3 px-3 font-mono text-[11px] text-slate-500">
+                      {p.transactionId}
+                    </td>
+                    <td className="py-3 px-3 text-right text-slate-600 font-bold whitespace-nowrap">
+                      {p.amountNative.toLocaleString()} {p.currency}
+                    </td>
+                    <td className="py-3 px-4 text-right font-black text-rose-600 whitespace-nowrap">
+                      -{p.amountMad.toLocaleString()} DH
                     </td>
                   </tr>
                 ))

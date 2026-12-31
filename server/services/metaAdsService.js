@@ -161,20 +161,22 @@ async function fetchMetaAdsData(settings = {}, options = {}, productNames = []) 
 
   const accounts = [];
   const dailyRows = [];
+  const paidPayments = [];
   const campaignMetaMap = {};
   const errors = [];
 
   for (const actId of accountIds) {
     try {
-      // 1. Account info & unpaid balance
+      // 1. Account info, card & unpaid balance
       const accInfo = await graphGet(
-        `${actId}?fields=id,name,currency,account_status,balance,amount_spent`,
+        `${actId}?fields=id,name,currency,account_status,balance,amount_spent,funding_source_details`,
         token
       );
       const currency = accInfo.currency || 'MAD';
       const rate = getCurrencyRate(currency, settings);
       const balanceNative = (Number(accInfo.balance) || 0) / 100;
       const amountSpentNative = (Number(accInfo.amount_spent) || 0) / 100;
+      const paymentMethod = accInfo.funding_source_details?.display_string || '';
 
       accounts.push({
         id: accInfo.id || actId,
@@ -182,11 +184,68 @@ async function fetchMetaAdsData(settings = {}, options = {}, productNames = []) 
         currency,
         rateToMad: rate,
         status: accInfo.account_status === 1 ? 'ACTIVE' : String(accInfo.account_status),
+        paymentMethod,
         balanceNative: Math.round(balanceNative * 100) / 100,
         balanceMad: Math.round(balanceNative * rate * 100) / 100,
         amountSpentNative: Math.round(amountSpentNative * 100) / 100,
         amountSpentMad: Math.round(amountSpentNative * rate * 100) / 100,
       });
+
+      // 1b. Fetch ONLY PAID billing charges (event_type === 'ad_account_billing_charge')
+      try {
+        const sinceUnix = Math.floor(new Date(`${range.since}T00:00:00Z`).getTime() / 1000);
+        let nextActPath = `${actId}/activities?limit=100&since=${sinceUnix}&fields=event_type,event_time,extra_data,object_name,translated_event_type`;
+        let actPages = 0;
+        const seenTx = new Set();
+
+        while (nextActPath && actPages < 5) {
+          actPages++;
+          const actRes = nextActPath.startsWith('http')
+            ? await (await fetch(nextActPath)).json()
+            : await graphGet(nextActPath, token);
+
+          if (actRes.error) break;
+
+          for (const ev of actRes.data || []) {
+            // STRICTLY PAID charges only (ignore ad_account_billing_charge_failed, refunds, etc.)
+            if (ev.event_type !== 'ad_account_billing_charge') continue;
+
+            let extra = {};
+            try { extra = JSON.parse(ev.extra_data || '{}'); } catch {}
+            const amountNative = (Number(extra.new_value) || 0) / 100;
+            if (amountNative <= 0) continue;
+
+            const txCurrency = extra.currency || currency;
+            const txRate = getCurrencyRate(txCurrency, settings);
+            const amountMad = Math.round(amountNative * txRate * 100) / 100;
+            const txId = String(extra.transaction_id || `${actId}_${ev.event_time}_${extra.new_value}`).replace(/[^a-zA-Z0-9_-]/g, '');
+            if (seenTx.has(txId)) continue;
+            seenTx.add(txId);
+
+            const evDate = ev.event_time
+              ? new Date(ev.event_time).toLocaleDateString('en-CA', { timeZone: 'Africa/Casablanca' })
+              : range.until;
+
+            paidPayments.push({
+              id: `meta_pay_${txId}`,
+              transactionId: String(extra.transaction_id || txId),
+              date: evDate,
+              eventTime: ev.event_time || '',
+              accountId: actId,
+              accountName: accInfo.name || actId,
+              paymentMethod,
+              status: 'PAID',
+              currency: txCurrency,
+              amountNative: Math.round(amountNative * 100) / 100,
+              amountMad
+            });
+          }
+
+          nextActPath = actRes.paging?.next || null;
+        }
+      } catch (e) {
+        console.warn(`⚠️ [Meta Ads] Billing activities warning for ${actId}:`, e.message);
+      }
 
       // 2. Campaigns list (for status & daily budget)
       try {
@@ -325,6 +384,8 @@ async function fetchMetaAdsData(settings = {}, options = {}, productNames = []) 
     }))
     .sort((a, b) => b.spendMad - a.spendMad);
 
+  paidPayments.sort((a, b) => String(b.eventTime || b.date).localeCompare(String(a.eventTime || a.date)));
+
   return {
     success: true,
     syncedAt: new Date().toISOString(),
@@ -332,6 +393,7 @@ async function fetchMetaAdsData(settings = {}, options = {}, productNames = []) 
     accounts,
     campaigns,
     dailyRows,
+    paidPayments,
     errors
   };
 }
