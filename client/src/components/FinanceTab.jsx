@@ -256,6 +256,20 @@ export function FinanceTab({ orders = [], inventory = [], stats, settings = {}, 
   const supplierSpend = categorySums['SL3A']?.total || 0;
   const teamSpend = categorySums['Team payment']?.total || 0;
 
+  // Per-product Ads Paid spend breakdown from Finances ledger
+  const adsSpendByProduct = useMemo(() => {
+    const map = {};
+    dateFilteredExpenses.forEach(e => {
+      const cat = e.category || e.type || '';
+      if (cat !== 'ADS spent') return;
+      const prod = (e.produit || '').trim() || 'Général';
+      map[prod] = Math.round(((map[prod] || 0) + (Number(e.montant) || 0)) * 100) / 100;
+    });
+    return Object.entries(map)
+      .map(([produit, total]) => ({ produit, total }))
+      .sort((a, b) => b.total - a.total);
+  }, [dateFilteredExpenses]);
+
   const orderNetProfit = grossDeliveredRevenue - totalCogs - totalMaberrFees - totalPackagingFees - adsSpend;
   const sheetNetBalance = sheetIncome - sheetExpense;
 
@@ -542,6 +556,24 @@ export function FinanceTab({ orders = [], inventory = [], stats, settings = {}, 
             <p className="text-xs text-slate-500 mt-0.5">
               Dépense période : <strong className="text-blue-700">{metaTotals.totalSpendMad.toLocaleString()} DH</strong> • {metaTotals.totalResults.toLocaleString()} résultats • CPL moyen : <strong>{metaTotals.avgCplMad > 0 ? `${metaTotals.avgCplMad} DH` : '—'}</strong>
             </p>
+            {adsSpendByProduct.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                {adsSpendByProduct.map(item => (
+                  <button
+                    key={item.produit}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategory('ADS spent');
+                      setSearchQuery(item.produit === 'Général' ? '' : item.produit);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-purple-100 hover:bg-purple-200 text-purple-800 border border-purple-200 cursor-pointer transition-colors"
+                  >
+                    <span>📢 {item.produit}:</span>
+                    <span>{item.total.toLocaleString()} DH</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -689,7 +721,16 @@ export function FinanceTab({ orders = [], inventory = [], stats, settings = {}, 
                           {isIncome ? '🟢 ENTRÉE' : '🔴 SORTIE'}
                         </span>
                       </td>
-                      <td className="py-3 px-4 font-bold text-slate-900">{e.category || e.type}</td>
+                      <td className="py-3 px-4 font-bold text-slate-900">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span>{e.category || e.type}</span>
+                          {e.produit && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-800 border border-blue-200">
+                              {e.produit}
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="py-3 px-4 text-slate-600">
                         <span className="inline-flex items-center gap-1">
                           {e.source?.includes('VIPER') && (

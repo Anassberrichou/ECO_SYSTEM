@@ -2160,6 +2160,63 @@ app.post('/api/webhooks/test', async (req, res) => {
 });
 
 // ─── 📣 META ADS MARKETING API ────────────────────────────────
+// Helper: split a PAID Meta billing charge across products based on campaign spend in that billing period
+function splitPaidPaymentByProduct(pay, prevPayDate, dailyRows = []) {
+  const accountRows = dailyRows.filter(r => !pay.accountId || r.accountId === pay.accountId);
+  const payDate = String(pay.date || '');
+
+  // 1. Primary window: spend between prevPayDate and payDate (inclusive)
+  let windowRows = accountRows.filter(r => {
+    const d = String(r.date || '');
+    if (!d) return false;
+    if (prevPayDate) return d >= prevPayDate && d <= payDate;
+    // First payment in range: look back up to 14 days
+    const start14 = new Date(new Date(`${payDate}T00:00:00Z`).getTime() - 14 * 86400000).toISOString().split('T')[0];
+    return d >= start14 && d <= payDate;
+  });
+
+  // 2. Fallback: look back 7 days if exact window had 0 spend
+  if (windowRows.length === 0 && payDate) {
+    const start7 = new Date(new Date(`${payDate}T00:00:00Z`).getTime() - 7 * 86400000).toISOString().split('T')[0];
+    windowRows = accountRows.filter(r => String(r.date || '') >= start7 && String(r.date || '') <= payDate);
+  }
+
+  // 3. Fallback: use all account spend in range
+  if (windowRows.length === 0) windowRows = accountRows;
+
+  const byProd = {};
+  let totalWindowSpend = 0;
+  for (const r of windowRows) {
+    const sp = Number(r.spendMad) || 0;
+    if (sp <= 0) continue;
+    const prod = (r.produit && r.produit !== 'Non assigné') ? r.produit : 'Non assigné';
+    byProd[prod] = (byProd[prod] || 0) + sp;
+    totalWindowSpend += sp;
+  }
+
+  const entries = Object.entries(byProd).sort((a, b) => b[1] - a[1]);
+  if (entries.length === 0 || totalWindowSpend <= 0) {
+    return [{ produit: 'Général', sharePct: 100, amountMad: pay.amountMad }];
+  }
+
+  // Allocate exact pay.amountMad proportionally (fix rounding on largest share)
+  const splits = [];
+  let allocated = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const [produit, sp] = entries[i];
+    const ratio = sp / totalWindowSpend;
+    const sharePct = Math.round(ratio * 100);
+    const amountMad = Math.round(pay.amountMad * ratio * 100) / 100;
+    allocated = Math.round((allocated + amountMad) * 100) / 100;
+    splits.push({ produit, sharePct, amountMad });
+  }
+  const diff = Math.round((pay.amountMad - allocated) * 100) / 100;
+  if (Math.abs(diff) > 0 && splits.length > 0) {
+    splits[0].amountMad = Math.round((splits[0].amountMad + diff) * 100) / 100;
+  }
+  return splits.filter(s => s.amountMad > 0);
+}
+
 async function syncMetaAdsToDb(options = {}) {
   const settings = { ...db.getSettings(), ...(options.settingsOverride || {}) };
   const inventory = db.data.inventory || [];
@@ -2180,35 +2237,6 @@ async function syncMetaAdsToDb(options = {}) {
 
   if (!result.success) return result;
 
-  // Remove any legacy daily-spend meta_ rows (keep ONLY PAID payment rows meta_pay_*)
-  for (const existing of [...db.getExpenses()]) {
-    const eid = String(existing.id || '');
-    if (eid.startsWith('meta_') && !eid.startsWith('meta_pay_')) {
-      db.deleteExpense(eid);
-    }
-  }
-
-  // Upsert ONLY PAID billing charges (Payment Status = PAID) into Finances (expenses) — zero duplicates
-  let upsertedCount = 0;
-  for (const pay of result.paidPayments || []) {
-    if (pay.status !== 'PAID' || pay.amountMad <= 0) continue;
-    const descParts = ['Paiement Meta Ads (PAID)'];
-    if (pay.currency !== 'MAD') descParts.push(`${pay.amountNative} ${pay.currency}`);
-    if (pay.paymentMethod) descParts.push(pay.paymentMethod);
-    descParts.push(`Tx: ${pay.transactionId}`);
-
-    db.upsertExpense({
-      id: pay.id,
-      date: pay.date,
-      type: 'ADS spent',
-      source: 'Meta Ads (Paid)',
-      montant: pay.amountMad,
-      description: descParts.join(' • '),
-      produit: ''
-    });
-    upsertedCount++;
-  }
-
   // Merge new dailyRows & paidPayments with older cached rows outside this sync window
   const prevDaily = Array.isArray(settings.metaAdsData?.dailyRows) ? settings.metaAdsData.dailyRows : [];
   const mergedMap = new Map();
@@ -2222,6 +2250,48 @@ async function syncMetaAdsToDb(options = {}) {
   for (const p of result.paidPayments || []) payMap.set(p.id, p);
   const mergedPayments = Array.from(payMap.values()).sort((a, b) => String(b.eventTime || b.date).localeCompare(String(a.eventTime || a.date)));
 
+  // Remove old meta_* expense rows so re-splitting per product never leaves duplicates
+  for (const existing of [...db.getExpenses()]) {
+    if (String(existing.id || '').startsWith('meta_')) {
+      db.deleteExpense(existing.id);
+    }
+  }
+
+  // Sort chronological ascending to compute each billing window accurately
+  const chronoPayments = [...mergedPayments].sort((a, b) => String(a.eventTime || a.date).localeCompare(String(b.eventTime || b.date)));
+  const lastPayDateByAcc = {};
+  let upsertedCount = 0;
+
+  for (const pay of chronoPayments) {
+    if (pay.status !== 'PAID' || pay.amountMad <= 0) continue;
+    const prevDate = lastPayDateByAcc[pay.accountId] || null;
+    lastPayDateByAcc[pay.accountId] = pay.date;
+
+    const splits = splitPaidPaymentByProduct(pay, prevDate, mergedDaily);
+    pay.productSplits = splits;
+
+    for (const sp of splits) {
+      const safeProdKey = String(sp.produit || 'GEN').replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 20) || 'GEN';
+      const expId = `${pay.id}_${safeProdKey}`;
+      const descParts = [`Meta PAID • ${sp.produit}`];
+      if (splits.length > 1) descParts.push(`${sp.sharePct}% de ${pay.amountNative} ${pay.currency}`);
+      else if (pay.currency !== 'MAD') descParts.push(`${pay.amountNative} ${pay.currency}`);
+      if (pay.paymentMethod) descParts.push(pay.paymentMethod);
+      descParts.push(`Tx: ${pay.transactionId}`);
+
+      db.upsertExpense({
+        id: expId,
+        date: pay.date,
+        type: 'ADS spent',
+        source: `Meta Ads (Paid) • ${sp.produit}`,
+        montant: sp.amountMad,
+        description: descParts.join(' • '),
+        produit: sp.produit === 'Général' || sp.produit === 'Non assigné' ? '' : sp.produit
+      });
+      upsertedCount++;
+    }
+  }
+
   const metaAdsData = {
     syncedAt: result.syncedAt,
     range: result.range,
@@ -2232,7 +2302,7 @@ async function syncMetaAdsToDb(options = {}) {
   };
 
   db.updateSettings({ metaAdsData });
-  db.logAction('META_ADS_SYNC', `Sync Meta Ads (${result.range.since} → ${result.range.until}): ${result.campaigns.length} campagnes, ${upsertedCount} paiement(s) PAID entrés dans Finances.`);
+  db.logAction('META_ADS_SYNC', `Sync Meta Ads (${result.range.since} → ${result.range.until}): ${result.campaigns.length} campagnes, ${mergedPayments.length} paiements PAID ventilés en ${upsertedCount} lignes produit dans Finances.`);
 
   return {
     ...result,
@@ -2311,12 +2381,38 @@ app.post('/api/meta-ads/map-product', (req, res) => {
       ...(metaAdsData ? { metaAdsData } : {})
     });
 
-    // Also update all synced expense entries for this campaign
-    const suffix = `_${campaignId}`;
-    for (const exp of db.getExpenses()) {
-      if (String(exp.id || '').startsWith('meta_') && String(exp.id).endsWith(suffix)) {
-        db.upsertExpense({ ...exp, produit: cleanProd === 'Non assigné' ? '' : cleanProd });
+    // Re-split PAID Meta payments across products in Finances with updated mapping
+    if (metaAdsData && Array.isArray(metaAdsData.paidPayments) && metaAdsData.paidPayments.length > 0) {
+      for (const exp of [...db.getExpenses()]) {
+        if (String(exp.id || '').startsWith('meta_')) db.deleteExpense(exp.id);
       }
+      const chrono = [...metaAdsData.paidPayments].sort((a, b) => String(a.eventTime || a.date).localeCompare(String(b.eventTime || b.date)));
+      const lastPayByAcc = {};
+      for (const pay of chrono) {
+        if (pay.status !== 'PAID' || pay.amountMad <= 0) continue;
+        const prevDate = lastPayByAcc[pay.accountId] || null;
+        lastPayByAcc[pay.accountId] = pay.date;
+        const splits = splitPaidPaymentByProduct(pay, prevDate, metaAdsData.dailyRows || []);
+        pay.productSplits = splits;
+        for (const sp of splits) {
+          const safeProdKey = String(sp.produit || 'GEN').replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 20) || 'GEN';
+          const descParts = [`Meta PAID • ${sp.produit}`];
+          if (splits.length > 1) descParts.push(`${sp.sharePct}% de ${pay.amountNative} ${pay.currency}`);
+          else if (pay.currency !== 'MAD') descParts.push(`${pay.amountNative} ${pay.currency}`);
+          if (pay.paymentMethod) descParts.push(pay.paymentMethod);
+          descParts.push(`Tx: ${pay.transactionId}`);
+          db.upsertExpense({
+            id: `${pay.id}_${safeProdKey}`,
+            date: pay.date,
+            type: 'ADS spent',
+            source: `Meta Ads (Paid) • ${sp.produit}`,
+            montant: sp.amountMad,
+            description: descParts.join(' • '),
+            produit: sp.produit === 'Général' || sp.produit === 'Non assigné' ? '' : sp.produit
+          });
+        }
+      }
+      db.updateSettings({ metaAdsData });
     }
 
     res.json({ success: true, campaignProductMap: nextMap, data: metaAdsData });
