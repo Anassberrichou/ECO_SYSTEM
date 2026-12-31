@@ -9,6 +9,7 @@ import { ProductsTab } from './components/ProductsTab';
 import { CrmTab } from './components/CrmTab';
 import { InventoryTab } from './components/InventoryTab';
 import { FinanceTab } from './components/FinanceTab';
+import { MetaAdsTab } from './components/MetaAdsTab';
 import { TeamTab } from './components/TeamTab';
 import { SettingsTab } from './components/SettingsTab';
 import { MediaTab } from './components/MediaTab';
@@ -36,6 +37,7 @@ const TAB_TO_PATH = {
   crm: '/clients',
   inventory: '/inventaire',
   finance: '/finances',
+  meta_ads: '/meta-ads',
   media: '/media',
   team: '/equipe',
   settings: '/parametres',
@@ -57,6 +59,8 @@ const PATH_TO_TAB = {
   '/inventory': 'inventory',
   '/finances': 'finance',
   '/finance': 'finance',
+  '/meta-ads': 'meta_ads',
+  '/ads': 'meta_ads',
   '/media': 'media',
   '/equipe': 'team',
   '/team': 'team',
@@ -110,7 +114,7 @@ export function App() {
       return;
     }
     const isAdmin = currentUser.role === 'admin';
-    const effectiveTab = !isAdmin && ['dashboard', 'finance', 'team', 'settings', 'media'].includes(activeTab)
+    const effectiveTab = !isAdmin && ['dashboard', 'finance', 'meta_ads', 'team', 'settings', 'media'].includes(activeTab)
       ? 'leads'
       : activeTab;
     const expectedPath = TAB_TO_PATH[effectiveTab] || (isAdmin ? '/dashboard' : '/leads');
@@ -777,7 +781,7 @@ export function App() {
   const isAdmin = currentUser.role === 'admin';
 
   // 3. Fallback tab for agents if activeTab is admin-only
-  const currentTab = !isAdmin && ['dashboard', 'finance', 'team', 'settings', 'media'].includes(activeTab)
+  const currentTab = !isAdmin && ['dashboard', 'finance', 'meta_ads', 'team', 'settings', 'media'].includes(activeTab)
     ? 'leads'
     : activeTab;
 
@@ -911,6 +915,18 @@ export function App() {
             orders={orders}
             inventory={inventory}
             stats={stats}
+            settings={settings}
+            onOpenMetaAds={() => setActiveTab('meta_ads')}
+          />
+        )}
+
+        {isAdmin && currentTab === 'meta_ads' && (
+          <MetaAdsTab
+            orders={orders}
+            inventory={inventory}
+            settings={settings}
+            onNavigateSettings={() => setActiveTab('settings')}
+            onShowToast={showToast}
           />
         )}
 

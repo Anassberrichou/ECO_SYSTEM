@@ -21,7 +21,8 @@ import {
   ChevronRight,
   Zap,
   RotateCcw,
-  FileText
+  FileText,
+  Megaphone
 } from 'lucide-react';
 
 export function Sidebar({
@@ -59,6 +60,7 @@ export function Sidebar({
       alertBadge: stats?.lowStockItems?.length > 0 ? stats.lowStockItems.length : null
     },
     { id: 'finance', label: 'Finances', icon: TrendingUp, adminOnly: true },
+    { id: 'meta_ads', label: 'Meta Ads', icon: Megaphone, badge: 'API', adminOnly: true },
     { id: 'media', label: 'Média', icon: ImageIcon, badge: stats?.mediaStats?.activeCount ?? 24, adminOnly: true },
     { id: 'team', label: 'Équipe', icon: UserCheck, adminOnly: true },
     { id: 'settings', label: 'Paramètres & Boutiques', icon: Settings, badge: 'YouCan/Shopify', adminOnly: true },

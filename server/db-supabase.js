@@ -1159,6 +1159,52 @@ class SupabaseDatabase {
     return exp;
   }
 
+  upsertExpense(expData) {
+    const id = expData.id || ('exp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6));
+    const nowIso = new Date().toISOString();
+    const existingIdx = this.data.expenses.findIndex(e => e.id === id);
+    const prev = existingIdx !== -1 ? this.data.expenses[existingIdx] : null;
+    const exp = {
+      id,
+      date: expData.date || prev?.date || nowIso.split('T')[0],
+      type: expData.type || prev?.type || 'AUTRE',
+      source: expData.source !== undefined ? expData.source : (prev?.source || ''),
+      montant: Number(expData.montant) || 0,
+      description: expData.description !== undefined ? expData.description : (prev?.description || ''),
+      produit: expData.produit !== undefined ? expData.produit : (prev?.produit || ''),
+      createdAt: prev?.createdAt || nowIso
+    };
+    if (existingIdx !== -1) {
+      this.data.expenses[existingIdx] = exp;
+    } else {
+      this.data.expenses.unshift(exp);
+    }
+    this._persist('upsertExpense', () =>
+      this.prisma.expense.upsert({
+        where: { id: exp.id },
+        update: {
+          date: exp.date,
+          type: exp.type,
+          source: exp.source,
+          montant: exp.montant,
+          description: exp.description,
+          produit: exp.produit
+        },
+        create: {
+          id: exp.id,
+          storeId: STORE_ID,
+          date: exp.date,
+          type: exp.type,
+          source: exp.source,
+          montant: exp.montant,
+          description: exp.description,
+          produit: exp.produit
+        }
+      })
+    );
+    return exp;
+  }
+
   deleteExpense(id) {
     const lenBefore = this.data.expenses.length;
     this.data.expenses = this.data.expenses.filter(e => e.id !== id);

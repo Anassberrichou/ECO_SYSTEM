@@ -4,6 +4,7 @@ const path = require('path');
 const db = require('./db');
 const maberrService = require('./services/maberrService');
 const forcelogService = require('./services/forcelogService');
+const metaAdsService = require('./services/metaAdsService');
 const whatsappService = require('./services/whatsappService');
 const webhookService = require('./services/webhookService');
 const googleSheetSyncService = require('./services/googleSheetSyncService');
@@ -2158,6 +2159,159 @@ app.post('/api/webhooks/test', async (req, res) => {
   }
 });
 
+// ─── 📣 META ADS MARKETING API ────────────────────────────────
+async function syncMetaAdsToDb(options = {}) {
+  const settings = { ...db.getSettings(), ...(options.settingsOverride || {}) };
+  const inventory = db.data.inventory || [];
+  const products = typeof db.getProducts === 'function' ? db.getProducts() : (db.data.products || []);
+  const orders = db.getOrders ? db.getOrders() : [];
+
+  const productNames = [
+    ...inventory.map(i => i.produit),
+    ...products.map(p => p.nom),
+    ...orders.map(o => o.marchandise)
+  ].filter(Boolean);
+
+  const result = await metaAdsService.fetchMetaAdsData(settings, {
+    days: options.days || 30,
+    since: options.since,
+    until: options.until
+  }, productNames);
+
+  if (!result.success) return result;
+
+  // Upsert each daily campaign spend row into Finances (expenses) — zero duplicates
+  let upsertedCount = 0;
+  for (const row of result.dailyRows) {
+    if (row.spendMad <= 0) continue;
+    const descParts = [row.campaignName];
+    if (row.results > 0) {
+      descParts.push(`${row.results} ${row.resultType || 'résultats'} (${row.cplMad} DH/rés.)`);
+    }
+    if (row.currency !== 'MAD') {
+      descParts.push(`${row.spendNative} ${row.currency}`);
+    }
+    db.upsertExpense({
+      id: row.id,
+      date: row.date,
+      type: 'ADS spent',
+      source: 'Meta Ads API',
+      montant: row.spendMad,
+      description: descParts.join(' • '),
+      produit: row.produit === 'Non assigné' ? '' : row.produit
+    });
+    upsertedCount++;
+  }
+
+  // Merge new dailyRows with any older cached rows outside this sync window
+  const prevDaily = Array.isArray(settings.metaAdsData?.dailyRows) ? settings.metaAdsData.dailyRows : [];
+  const mergedMap = new Map();
+  for (const oldRow of prevDaily) mergedMap.set(oldRow.id, oldRow);
+  for (const newRow of result.dailyRows) mergedMap.set(newRow.id, newRow);
+  const mergedDaily = Array.from(mergedMap.values()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+  const metaAdsData = {
+    syncedAt: result.syncedAt,
+    range: result.range,
+    accounts: result.accounts,
+    campaigns: result.campaigns,
+    dailyRows: mergedDaily.slice(0, 1500)
+  };
+
+  db.updateSettings({ metaAdsData });
+  db.logAction('META_ADS_SYNC', `Sync Meta Ads (${result.range.since} → ${result.range.until}): ${result.campaigns.length} campagnes, ${upsertedCount} lignes mises à jour.`);
+
+  return {
+    ...result,
+    upsertedCount,
+    metaAdsData
+  };
+}
+
+app.post('/api/meta-ads/test', async (req, res) => {
+  try {
+    const mergedSettings = { ...db.getSettings(), ...(req.body || {}) };
+    const result = await metaAdsService.testConnection(mergedSettings);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post('/api/meta-ads/sync', async (req, res) => {
+  try {
+    const { days, since, until, metaAccessToken, metaAdAccountIds, metaUsdRate, metaEurRate } = req.body || {};
+    const settingsOverride = {};
+    if (metaAccessToken !== undefined) settingsOverride.metaAccessToken = metaAccessToken;
+    if (metaAdAccountIds !== undefined) settingsOverride.metaAdAccountIds = metaAdAccountIds;
+    if (metaUsdRate !== undefined) settingsOverride.metaUsdRate = metaUsdRate;
+    if (metaEurRate !== undefined) settingsOverride.metaEurRate = metaEurRate;
+
+    const result = await syncMetaAdsToDb({ days: days || 30, since, until, settingsOverride });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/meta-ads/summary', (req, res) => {
+  try {
+    const settings = db.getSettings();
+    res.json({
+      success: true,
+      configured: Boolean(settings.metaAccessToken && settings.metaAdAccountIds),
+      data: settings.metaAdsData || null,
+      campaignProductMap: settings.metaCampaignProductMap || {}
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post('/api/meta-ads/map-product', (req, res) => {
+  try {
+    const { campaignId, produit } = req.body || {};
+    if (!campaignId) return res.status(400).json({ success: false, message: 'campaignId requis' });
+
+    const settings = db.getSettings();
+    const nextMap = { ...(settings.metaCampaignProductMap || {}) };
+    const cleanProd = String(produit || '').trim();
+    if (!cleanProd || cleanProd === 'Non assigné') {
+      delete nextMap[campaignId];
+    } else {
+      nextMap[campaignId] = cleanProd;
+    }
+
+    // Update cached metaAdsData immediately
+    const metaAdsData = settings.metaAdsData ? { ...settings.metaAdsData } : null;
+    if (metaAdsData) {
+      metaAdsData.campaigns = (metaAdsData.campaigns || []).map(c =>
+        c.campaignId === campaignId ? { ...c, produit: cleanProd || 'Non assigné' } : c
+      );
+      metaAdsData.dailyRows = (metaAdsData.dailyRows || []).map(r =>
+        r.campaignId === campaignId ? { ...r, produit: cleanProd || 'Non assigné' } : r
+      );
+    }
+
+    db.updateSettings({
+      metaCampaignProductMap: nextMap,
+      ...(metaAdsData ? { metaAdsData } : {})
+    });
+
+    // Also update all synced expense entries for this campaign
+    const suffix = `_${campaignId}`;
+    for (const exp of db.getExpenses()) {
+      if (String(exp.id || '').startsWith('meta_') && String(exp.id).endsWith(suffix)) {
+        db.upsertExpense({ ...exp, produit: cleanProd === 'Non assigné' ? '' : cleanProd });
+      }
+    }
+
+    res.json({ success: true, campaignProductMap: nextMap, data: metaAdsData });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // ─── STATIC FRONTEND SERVING ────────────────────────────────
 const clientDist = path.resolve(__dirname, '..', 'client', 'dist');
 app.use(express.static(clientDist));
@@ -2196,6 +2350,19 @@ setInterval(async () => {
     console.error('Daily WA report scheduler error:', e.message);
   }
 }, 60 * 1000);
+
+// Periodic Meta Ads auto-sync every 60 minutes if enabled
+setInterval(async () => {
+  try {
+    const settings = db.getSettings();
+    if (settings.metaAdsAutoSync && settings.metaAccessToken && settings.metaAdAccountIds) {
+      console.log('📣 Auto-syncing Meta Ads daily spend (60 min)...');
+      await syncMetaAdsToDb({ days: 3 });
+    }
+  } catch (e) {
+    console.error('Meta Ads auto-sync error:', e.message);
+  }
+}, 60 * 60 * 1000);
 
 // Periodic background auto-sync every 30 minutes if enabled
 setInterval(async () => {

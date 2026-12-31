@@ -20,7 +20,10 @@ import {
   Info,
   QrCode,
   Power,
-  Smartphone
+  Smartphone,
+  Megaphone,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import {
   testMaberrConnection,
@@ -30,7 +33,9 @@ import {
   fetchWhatsAppStatus,
   connectWhatsApp,
   disconnectWhatsApp,
-  sendDailyWhatsAppReportNow
+  sendDailyWhatsAppReportNow,
+  testMetaAdsConnection,
+  syncMetaAds
 } from '../api';
 import { HistoricalImportSection } from './HistoricalImportSection';
 
@@ -41,6 +46,10 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
   const [maberrTestResult, setMaberrTestResult] = useState(null);
   const [testingForcelog, setTestingForcelog] = useState(false);
   const [forcelogTestResult, setForcelogTestResult] = useState(null);
+  const [testingMeta, setTestingMeta] = useState(false);
+  const [metaTestResult, setMetaTestResult] = useState(null);
+  const [syncingMeta, setSyncingMeta] = useState(false);
+  const [showMetaToken, setShowMetaToken] = useState(false);
   const [sendingDailyReport, setSendingDailyReport] = useState(false);
 
   // WhatsApp Gateway states
@@ -247,6 +256,50 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
     }
   };
 
+  const handleTestMetaAds = async () => {
+    setTestingMeta(true);
+    setMetaTestResult(null);
+    try {
+      const res = await testMetaAdsConnection({
+        metaAccessToken: formData.metaAccessToken,
+        metaAdAccountIds: formData.metaAdAccountIds,
+        metaUsdRate: formData.metaUsdRate,
+        metaEurRate: formData.metaEurRate
+      });
+      setMetaTestResult(res);
+      onShowToast(res.success ? 'success' : 'error', res.message);
+    } catch (e) {
+      setMetaTestResult({ success: false, message: e.message });
+      onShowToast('error', 'Erreur de test Meta Ads');
+    } finally {
+      setTestingMeta(false);
+    }
+  };
+
+  const handleSyncMetaAds = async (days = 30) => {
+    setSyncingMeta(true);
+    try {
+      if (onSaveSettings) await onSaveSettings(formData);
+      const res = await syncMetaAds({
+        days,
+        metaAccessToken: formData.metaAccessToken,
+        metaAdAccountIds: formData.metaAdAccountIds,
+        metaUsdRate: formData.metaUsdRate,
+        metaEurRate: formData.metaEurRate
+      });
+      if (res.success) {
+        onShowToast('success', `✅ Meta Ads synchronisé : ${res.campaigns?.length || 0} campagnes (${res.upsertedCount || 0} lignes dans Finances)`);
+        if (onDataImported) onDataImported();
+      } else {
+        onShowToast('error', res.message || 'Erreur de synchronisation Meta Ads');
+      }
+    } catch (e) {
+      onShowToast('error', 'Erreur Meta Ads : ' + e.message);
+    } finally {
+      setSyncingMeta(false);
+    }
+  };
+
   const handleTestWhatsApp = async () => {
     setTestingWa(true);
     setWaTestResult(null);
@@ -377,6 +430,19 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
         >
           <MessageSquare className="w-3.5 h-3.5" />
           <span>💬 WhatsApp & Rapport 22h</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('meta')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeSubTab === 'meta'
+              ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30'
+              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+          }`}
+        >
+          <Megaphone className="w-3.5 h-3.5" />
+          <span>📣 Meta Ads API</span>
         </button>
 
         <button
@@ -1345,6 +1411,166 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
                 />
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB: META ADS MARKETING API */}
+      {activeSubTab === 'meta' && (
+        <div className="space-y-6">
+          <div className="bg-white rounded-2xl border border-blue-200/80 p-5 shadow-xs space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="font-black text-slate-900 text-base flex items-center gap-2">
+                  <Megaphone className="w-5 h-5 text-blue-600" />
+                  Connexion Meta Ads API (Facebook & Instagram Ads)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Importe automatiquement vos dépenses quotidiennes par campagne et par produit dans <strong>Finances</strong>.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleTestMetaAds}
+                  disabled={testingMeta}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold cursor-pointer transition-colors disabled:opacity-50"
+                >
+                  <Zap className={`w-3.5 h-3.5 ${testingMeta ? 'animate-spin' : ''}`} />
+                  <span>{testingMeta ? 'Test en cours...' : 'Tester la connexion'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSyncMetaAds(30)}
+                  disabled={syncingMeta}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer shadow-sm transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingMeta ? 'animate-spin' : ''}`} />
+                  <span>{syncingMeta ? 'Synchronisation...' : 'Synchroniser (30j)'}</span>
+                </button>
+              </div>
+            </div>
+
+            {metaTestResult && (
+              <div className={`p-3.5 rounded-xl border text-xs space-y-2 ${
+                metaTestResult.success
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-rose-50 border-rose-200 text-rose-900'
+              }`}>
+                <div className="flex items-center gap-2 font-bold">
+                  {metaTestResult.success ? <CheckCircle className="w-4 h-4 text-emerald-600" /> : <AlertCircle className="w-4 h-4 text-rose-600" />}
+                  <span>{metaTestResult.message}</span>
+                </div>
+                {Array.isArray(metaTestResult.accounts) && metaTestResult.accounts.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    {metaTestResult.accounts.map(acc => (
+                      <div key={acc.id} className="bg-white/90 rounded-lg p-2.5 border border-emerald-200/70 flex items-center justify-between">
+                        <div>
+                          <div className="font-black text-slate-900">{acc.name}</div>
+                          <div className="text-[11px] text-slate-500 font-mono">{acc.id} • {acc.currency} • {acc.status}</div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[10px] font-bold text-slate-400 uppercase">Solde dû</div>
+                          <div className="font-black text-blue-700">{acc.balanceMad.toLocaleString()} DH</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="md:col-span-2">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  🔑 Meta Access Token (System User permanent recommandé)
+                </label>
+                <div className="relative">
+                  <input
+                    type={showMetaToken ? 'text' : 'password'}
+                    value={formData.metaAccessToken || ''}
+                    onChange={(e) => setFormData({ ...formData, metaAccessToken: e.target.value })}
+                    placeholder="EAAG..."
+                    className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-slate-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowMetaToken(!showMetaToken)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showMetaToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  🧾 Ad Account ID(s) <span className="font-normal text-slate-400">(un ou plusieurs séparés par une virgule, avec ou sans act_)</span>
+                </label>
+                <input
+                  type="text"
+                  value={formData.metaAdAccountIds || ''}
+                  onChange={(e) => setFormData({ ...formData, metaAdAccountIds: e.target.value })}
+                  placeholder="ex: 123456789012345 ou act_123456789012345, act_987654321098765"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  💵 Taux de conversion USD → MAD
+                </label>
+                <input
+                  type="number"
+                  step="0.05"
+                  value={formData.metaUsdRate ?? 10}
+                  onChange={(e) => setFormData({ ...formData, metaUsdRate: Number(e.target.value) })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">Utilisé uniquement si votre compte Meta Ads est en USD ($).</p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  💶 Taux de conversion EUR → MAD
+                </label>
+                <input
+                  type="number"
+                  step="0.05"
+                  value={formData.metaEurRate ?? 10.8}
+                  onChange={(e) => setFormData({ ...formData, metaEurRate: Number(e.target.value) })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">Utilisé uniquement si votre compte Meta Ads est en EUR (€).</p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between p-3.5 rounded-xl bg-blue-50/60 border border-blue-100">
+              <div>
+                <div className="text-xs font-bold text-slate-900">⏰ Synchronisation automatique toutes les heures (Auto-Sync 1h)</div>
+                <div className="text-[11px] text-slate-500">Met à jour automatiquement les dépenses des 3 derniers jours dans Finances sans doublon.</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={formData.metaAdsAutoSync !== false}
+                onChange={(e) => setFormData({ ...formData, metaAdsAutoSync: e.target.checked })}
+                className="w-5 h-5 accent-blue-600 rounded cursor-pointer"
+              />
+            </div>
+
+            {/* Quick Setup Guide */}
+            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 space-y-2 text-xs text-slate-700">
+              <div className="font-black text-slate-900 flex items-center gap-1.5">
+                <Info className="w-4 h-4 text-blue-600" />
+                Comment obtenir votre Token Permanent Meta Ads en 2 minutes :
+              </div>
+              <ol className="list-decimal list-inside space-y-1 text-[11px] leading-relaxed">
+                <li>Ouvrez <strong>business.facebook.com/settings</strong> → <strong>Utilisateurs → Utilisateurs système</strong> (System Users).</li>
+                <li>Créez un utilisateur système (ex: <code>ECO_SYSTEM</code>, rôle Admin), puis cliquez sur <strong>Ajouter des ressources → Comptes publicitaires</strong> et cochez votre Ad Account (Accès complet / Performances).</li>
+                <li>Cliquez sur <strong>Générer un nouveau token</strong> → sélectionnez votre App Meta → cochez <code>ads_read</code> (et <code>read_insights</code>) → Expiration : <strong>Jamais</strong> → Copiez le token ici !</li>
+                <li>Copiez votre <strong>Ad Account ID</strong> depuis l'URL de Ads Manager (<code>act=...</code>) et collez-le ci-dessus, puis cliquez sur <strong>Enregistrer</strong> et <strong>Tester la connexion</strong>.</li>
+              </ol>
             </div>
           </div>
         </div>

@@ -23,7 +23,11 @@ import {
   Wrench,
   CreditCard,
   Target,
-  FileSpreadsheet
+  FileSpreadsheet,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  Link2
 } from 'lucide-react';
 import { exportFinanceToCSV } from '../utils/exportUtils';
 import { NewExpenseModal } from './NewExpenseModal';
@@ -31,7 +35,7 @@ import { DateFilterBar } from './DateFilterBar';
 import { filterByDate, getOrderCandidateDates, formatDateFR } from '../utils/dateUtils';
 import * as api from '../api';
 
-export function FinanceTab({ orders = [], inventory = [], stats, settings = {}, onSaveSettings }) {
+export function FinanceTab({ orders = [], inventory = [], stats, settings = {}, onSaveSettings, onOpenMetaAds }) {
   const [dateFilter, setDateFilter] = useState('all');
   const [exactDate, setExactDate] = useState('');
   const [customStart, setCustomStart] = useState('');
@@ -42,6 +46,14 @@ export function FinanceTab({ orders = [], inventory = [], stats, settings = {}, 
   const [expenses, setExpenses] = useState([]);
   const [advancedFinance, setAdvancedFinance] = useState(null);
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
+
+  // Meta Ads API states
+  const [metaConfigured, setMetaConfigured] = useState(false);
+  const [metaData, setMetaData] = useState(null);
+  const [syncingMeta, setSyncingMeta] = useState(false);
+  const [metaMessage, setMetaMessage] = useState(null);
+  const [metaViewMode, setMetaViewMode] = useState('products'); // 'products' | 'campaigns'
+  const [mappingCampaignId, setMappingCampaignId] = useState(null);
 
   // Configurable delivery & packaging fees
   const [fraisLivre, setFraisLivre] = useState(settings.fraisLivraisonLivre || 38);
@@ -54,14 +66,57 @@ export function FinanceTab({ orders = [], inventory = [], stats, settings = {}, 
 
   const loadData = async () => {
     try {
-      const [expRes, advRes] = await Promise.all([
+      const [expRes, advRes, metaRes] = await Promise.all([
         api.fetchExpenses(),
-        api.fetchAdvancedFinance()
+        api.fetchAdvancedFinance(),
+        api.fetchMetaAdsSummary().catch(() => ({ success: false }))
       ]);
       if (expRes.success) setExpenses(expRes.data || []);
       if (advRes.success) setAdvancedFinance(advRes.data || null);
+      if (metaRes.success) {
+        setMetaConfigured(Boolean(metaRes.configured));
+        setMetaData(metaRes.data || null);
+      }
     } catch (e) {
       console.error('Error fetching finance data:', e);
+    }
+  };
+
+  const handleSyncMeta = async (days = 30) => {
+    setSyncingMeta(true);
+    setMetaMessage(null);
+    try {
+      const res = await api.syncMetaAds({ days });
+      if (res.success) {
+        setMetaConfigured(true);
+        setMetaData(res.metaAdsData || null);
+        setMetaMessage({
+          type: 'success',
+          text: `✅ Synchronisé (${days}j) : ${res.campaigns?.length || 0} campagnes • ${res.upsertedCount || 0} dépenses mises à jour`
+        });
+        await loadData();
+      } else {
+        setMetaMessage({ type: 'error', text: res.message || 'Erreur de synchronisation Meta Ads' });
+      }
+    } catch (e) {
+      setMetaMessage({ type: 'error', text: e.message });
+    } finally {
+      setSyncingMeta(false);
+    }
+  };
+
+  const handleMapCampaignProduct = async (campaignId, produit) => {
+    setMappingCampaignId(campaignId);
+    try {
+      const res = await api.mapMetaCampaignProduct(campaignId, produit);
+      if (res.success) {
+        if (res.data) setMetaData(res.data);
+        await loadData();
+      }
+    } catch (e) {
+      console.error('Error mapping campaign to product:', e);
+    } finally {
+      setMappingCampaignId(null);
     }
   };
 
@@ -204,23 +259,165 @@ export function FinanceTab({ orders = [], inventory = [], stats, settings = {}, 
   const orderNetProfit = grossDeliveredRevenue - totalCogs - totalMaberrFees - totalPackagingFees - adsSpend;
   const sheetNetBalance = sheetIncome - sheetExpense;
 
-  // Product breakdown
+  // Known product list (case-insensitive canonical names)
+  const knownProducts = useMemo(() => {
+    const map = new Map();
+    inventory.forEach(i => {
+      const n = String(i.produit || '').trim();
+      if (n && !map.has(n.toLowerCase())) map.set(n.toLowerCase(), n);
+    });
+    orders.forEach(o => {
+      const n = String(o.marchandise || '').trim();
+      if (n && !map.has(n.toLowerCase())) map.set(n.toLowerCase(), n);
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [inventory, orders]);
+
+  // Date-filtered Meta Ads daily rows
+  const filteredMetaDaily = useMemo(() => {
+    const rows = Array.isArray(metaData?.dailyRows) ? metaData.dailyRows : [];
+    return filterByDate(
+      rows,
+      dateFilter,
+      exactDate,
+      customStart,
+      customEnd,
+      r => [r.date]
+    );
+  }, [metaData, dateFilter, exactDate, customStart, customEnd]);
+
+  // Aggregated Meta Campaigns for the selected date range
+  const metaCampaignStats = useMemo(() => {
+    const map = {};
+    // Seed with known campaigns from metaData.campaigns so active 0-spend campaigns still appear
+    (metaData?.campaigns || []).forEach(c => {
+      map[c.campaignId] = {
+        campaignId: c.campaignId,
+        campaignName: c.campaignName,
+        accountName: c.accountName || c.accountId,
+        status: c.status || 'UNKNOWN',
+        produit: c.produit || 'Non assigné',
+        spendMad: 0,
+        impressions: 0,
+        clicks: 0,
+        results: 0,
+        resultType: c.resultType || ''
+      };
+    });
+
+    filteredMetaDaily.forEach(r => {
+      if (!map[r.campaignId]) {
+        map[r.campaignId] = {
+          campaignId: r.campaignId,
+          campaignName: r.campaignName,
+          accountName: r.accountName || r.accountId,
+          status: r.status || 'UNKNOWN',
+          produit: r.produit || 'Non assigné',
+          spendMad: 0,
+          impressions: 0,
+          clicks: 0,
+          results: 0,
+          resultType: r.resultType || ''
+        };
+      }
+      const c = map[r.campaignId];
+      c.spendMad += Number(r.spendMad) || 0;
+      c.impressions += Number(r.impressions) || 0;
+      c.clicks += Number(r.clicks) || 0;
+      c.results += Number(r.results) || 0;
+      if (r.resultType && !c.resultType) c.resultType = r.resultType;
+      if (r.produit) c.produit = r.produit;
+    });
+
+    return Object.values(map)
+      .map(c => ({
+        ...c,
+        spendMad: Math.round(c.spendMad * 100) / 100,
+        cplMad: c.results > 0 ? Math.round((c.spendMad / c.results) * 100) / 100 : 0
+      }))
+      .sort((a, b) => b.spendMad - a.spendMad);
+  }, [metaData, filteredMetaDaily]);
+
+  const metaTotals = useMemo(() => {
+    const totalSpendMad = Math.round(filteredMetaDaily.reduce((s, r) => s + (Number(r.spendMad) || 0), 0) * 100) / 100;
+    const totalResults = filteredMetaDaily.reduce((s, r) => s + (Number(r.results) || 0), 0);
+    const totalClicks = filteredMetaDaily.reduce((s, r) => s + (Number(r.clicks) || 0), 0);
+    const unpaidBalanceMad = Math.round((metaData?.accounts || []).reduce((s, a) => s + (Number(a.balanceMad) || 0), 0) * 100) / 100;
+    return {
+      totalSpendMad,
+      totalResults,
+      totalClicks,
+      avgCplMad: totalResults > 0 ? Math.round((totalSpendMad / totalResults) * 100) / 100 : 0,
+      unpaidBalanceMad
+    };
+  }, [filteredMetaDaily, metaData]);
+
+  // Product breakdown (Orders P&L + Meta Ads Spend per Product)
   const productFinance = useMemo(() => {
     const map = {};
-    delivered.forEach(o => {
-      const prod = o.marchandise || 'Autre';
-      if (!map[prod]) map[prod] = { produit: prod, qteVendue: 0, chiffreAffaires: 0, coutAchat: 0 };
-      const qty = Number(o.quantite) || 1;
-      map[prod].qteVendue += qty;
-      map[prod].chiffreAffaires += Number(o.montantCOD || o.prix) || 0;
-      map[prod].coutAchat += (costMap[prod]?.coutAchat || 0) * qty;
+    const ensureProd = (rawName) => {
+      const clean = String(rawName || 'Autre').trim() || 'Autre';
+      const key = clean.toLowerCase();
+      if (!map[key]) {
+        map[key] = {
+          produit: clean,
+          qteVendue: 0,
+          livrees: 0,
+          retours: 0,
+          chiffreAffaires: 0,
+          coutAchat: 0,
+          fraisLivraison: 0,
+          adsSpend: 0,
+          adsResults: 0
+        };
+      }
+      return map[key];
+    };
+
+    const costMapLower = {};
+    Object.entries(costMap).forEach(([k, v]) => {
+      costMapLower[k.toLowerCase()] = v;
     });
-    return Object.values(map).map(p => ({
-      ...p,
-      margeBrute: p.chiffreAffaires - p.coutAchat,
-      margePct: p.chiffreAffaires > 0 ? Math.round(((p.chiffreAffaires - p.coutAchat) / p.chiffreAffaires) * 100) : 0,
-    })).sort((a, b) => b.chiffreAffaires - a.chiffreAffaires);
-  }, [delivered, costMap]);
+
+    delivered.forEach(o => {
+      const p = ensureProd(o.marchandise || 'Autre');
+      const qty = Number(o.quantite) || 1;
+      p.qteVendue += qty;
+      p.livrees += 1;
+      p.chiffreAffaires += Number(o.montantCOD || o.prix) || 0;
+      p.coutAchat += (costMapLower[(o.marchandise || '').toLowerCase()]?.coutAchat || 0) * qty;
+      p.fraisLivraison += Number(fraisLivre) || 0;
+    });
+
+    returned.forEach(o => {
+      const p = ensureProd(o.marchandise || 'Autre');
+      p.retours += 1;
+      p.fraisLivraison += Number(fraisRetour) || 0;
+    });
+
+    filteredMetaDaily.forEach(r => {
+      const p = ensureProd(r.produit || 'Non assigné');
+      p.adsSpend += Number(r.spendMad) || 0;
+      p.adsResults += Number(r.results) || 0;
+    });
+
+    return Object.values(map).map(p => {
+      const adsSpend = Math.round(p.adsSpend * 100) / 100;
+      const margeBrute = p.chiffreAffaires - p.coutAchat;
+      const profitNet = Math.round((p.chiffreAffaires - p.coutAchat - p.fraisLivraison - adsSpend) * 100) / 100;
+      const roas = adsSpend > 0 ? Math.round((p.chiffreAffaires / adsSpend) * 100) / 100 : 0;
+      const cpl = p.adsResults > 0 ? Math.round((adsSpend / p.adsResults) * 100) / 100 : 0;
+      return {
+        ...p,
+        adsSpend,
+        margeBrute,
+        profitNet,
+        roas,
+        cpl,
+        margePct: p.chiffreAffaires > 0 ? Math.round((profitNet / p.chiffreAffaires) * 100) : 0,
+      };
+    }).sort((a, b) => (b.chiffreAffaires + b.adsSpend) - (a.chiffreAffaires + a.adsSpend));
+  }, [delivered, returned, costMap, fraisLivre, fraisRetour, filteredMetaDaily]);
 
   return (
     <div className="space-y-6">
@@ -324,6 +521,49 @@ export function FinanceTab({ orders = [], inventory = [], stats, settings = {}, 
           <p className="text-[11px] text-slate-400">
             Cashflow réel disponible en trésorerie
           </p>
+        </div>
+      </div>
+
+      {/* 📣 META ADS COMPACT BANNER (Link to dedicated Meta Ads page) */}
+      <div className="bg-gradient-to-r from-blue-50 via-white to-indigo-50/70 rounded-2xl border border-blue-200/80 p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+            <Megaphone className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-black text-slate-900 text-sm">Meta Ads API (Synchronisé automatiquement dans Finances)</span>
+              {metaConfigured && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  <CheckCircle2 className="w-3 h-3" /> Connecté
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Dépense période : <strong className="text-blue-700">{metaTotals.totalSpendMad.toLocaleString()} DH</strong> • {metaTotals.totalResults.toLocaleString()} résultats • CPL moyen : <strong>{metaTotals.avgCplMad > 0 ? `${metaTotals.avgCplMad} DH` : '—'}</strong>
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleSyncMeta(30)}
+            disabled={syncingMeta}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-xs font-bold cursor-pointer transition-colors disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingMeta ? 'animate-spin' : ''}`} />
+            <span>{syncingMeta ? 'Sync...' : 'Sync Meta'}</span>
+          </button>
+          {onOpenMetaAds && (
+            <button
+              type="button"
+              onClick={onOpenMetaAds}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer shadow-xs transition-colors"
+            >
+              <span>Ouvrir page Meta Ads</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 

@@ -559,6 +559,39 @@ export async function importViperTransactions(transactions) {
   return res.json();
 }
 
+// ─── 📣 META ADS MARKETING API ────────────────────────────────
+export async function testMetaAdsConnection(settingsPayload) {
+  const res = await authFetch(`${API_BASE}/meta-ads/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settingsPayload || {}),
+  });
+  return res.json();
+}
+
+export async function syncMetaAds(payload = { days: 30 }) {
+  const res = await authFetch(`${API_BASE}/meta-ads/sync`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function fetchMetaAdsSummary() {
+  const res = await authFetch(`${API_BASE}/meta-ads/summary`);
+  return res.json();
+}
+
+export async function mapMetaCampaignProduct(campaignId, produit) {
+  const res = await authFetch(`${API_BASE}/meta-ads/map-product`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ campaignId, produit }),
+  });
+  return res.json();
+}
+
 // ─── 👟 PRODUITS (PRODUCTS MANAGEMENT) ────────────────────────
 export async function fetchProducts() {
   const res = await authFetch(`${API_BASE}/products`);
