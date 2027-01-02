@@ -953,6 +953,8 @@ export function App() {
         {isAdmin && currentTab === 'team' && (
           <TeamTab
             team={team}
+            leads={leads}
+            orders={orders}
             stats={stats}
             onAddMember={handleAddTeamMember}
             onDeleteMember={handleDeleteTeamMember}
