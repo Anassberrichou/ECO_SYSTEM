@@ -513,9 +513,140 @@ function extractCommentaire(text) {
   return null;
 }
 
+function stripFieldLabel(line) {
+  return String(line || '')
+    .replace(/^\s*(?:nom(?:\s+complet)?|client|destinataire|الاسم|الإسم|سمية|ville|المدينة|مدينة|adresse?|adr|العنوان|عنوان|t[eé]l[eé]?phone?|num[eé]?ro?|num|الهاتف|رقم|produit|article|المنتج|prix|price|الثمن|variante?|taille|couleur|اللون|المقاس|commentaire|comment|note|remarque|ملاحظة)\s*[:=\-]\s*/i, '')
+    .trim();
+}
+
+function parsePurePriceLine(line) {
+  const clean = stripFieldLabel(line).replace(/,/g, '.').trim();
+  const m = clean.match(/^(\d{2,5}(?:\.\d{1,2})?)\s*(?:dh|dhs|mad|dirham|dirhams|درهم)?$/i);
+  if (!m) return null;
+  const val = Math.round(Number(m[1]));
+  if (val >= 50 && val <= 20000) return val;
+  return null;
+}
+
+function lookupProductPrice(produitName, inventory = []) {
+  if (!produitName || !Array.isArray(inventory) || inventory.length === 0) return 0;
+  const normP = normalizeStr(produitName);
+  // Exact match first, then partial match
+  const exact = inventory.find(i => normalizeStr(i.produit) === normP && Number(i.prixVente) > 0);
+  if (exact) return Number(exact.prixVente);
+  const partial = inventory.find(i => {
+    const ip = normalizeStr(i.produit);
+    return ip && (ip.includes(normP) || normP.includes(ip)) && Number(i.prixVente) > 0;
+  });
+  return partial ? Number(partial.prixVente) : 0;
+}
+
+/**
+ * Strict Ordered Form Parser:
+ * Line 1: nom
+ * Line 2: ville (mapped to official carrier city list)
+ * Line 3: adresse
+ * Line 4: num (phone)
+ * Line 5: produit
+ * Line 6: prix (optional! if omitted, auto-filled from product catalog)
+ * Line 7: variant
+ * Line 8+: commentaire (optional)
+ */
+function parseStructuredForm(text, inventory = []) {
+  const rawLines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (rawLines.length < 4) return null;
+
+  // Find which line contains the phone number
+  let phoneLineIdx = -1;
+  let phoneMatch = null;
+  for (let i = 0; i < rawLines.length; i++) {
+    const pm = extractPhone(rawLines[i]);
+    if (pm) {
+      phoneLineIdx = i;
+      phoneMatch = pm;
+      break;
+    }
+  }
+
+  // Trigger ordered form mode when phone is on Line 4 (idx 3: nom, ville, adresse, num)
+  // OR Line 3 (idx 2: nom, ville, num — when adresse was skipped)
+  if (!phoneMatch || (phoneLineIdx !== 3 && phoneLineIdx !== 2)) return null;
+
+  const nom = stripFieldLabel(rawLines[0]) || 'Client';
+  const rawVille = stripFieldLabel(rawLines[1]);
+  const cityMatch = findCity(rawVille);
+  const ville = cityMatch ? cityMatch.city : rawVille;
+
+  let adresse = '';
+  if (phoneLineIdx === 3) {
+    adresse = stripFieldLabel(rawLines[2]) || ville;
+  } else {
+    adresse = ville;
+  }
+
+  const afterLines = rawLines.slice(phoneLineIdx + 1);
+
+  // Line after phone = produit
+  let produit = '';
+  let cursor = 0;
+  if (afterLines.length > 0) {
+    const rawProd = stripFieldLabel(afterLines[0]);
+    const matchedProd = findProduct(rawProd, inventory);
+    produit = matchedProd || rawProd;
+    cursor = 1;
+  }
+
+  // Next line: check if it's a price OR directly the variant
+  let prix = 0;
+  if (cursor < afterLines.length) {
+    const explicitPrix = parsePurePriceLine(afterLines[cursor]);
+    if (explicitPrix !== null) {
+      prix = explicitPrix;
+      cursor++;
+    }
+  }
+
+  // If price was NOT written by the agent, auto-lookup from product catalog
+  if (!prix && produit) {
+    prix = lookupProductPrice(produit, inventory);
+  }
+
+  // Next line = variant
+  let variante = '';
+  if (cursor < afterLines.length) {
+    const rawVar = stripFieldLabel(afterLines[cursor]);
+    const varMatch = extractVariante(rawVar);
+    variante = varMatch ? varMatch.variante : rawVar;
+    cursor++;
+  }
+
+  // Remaining lines (if any) = commentaire
+  let commentaire = '';
+  if (cursor < afterLines.length) {
+    commentaire = afterLines.slice(cursor).map(stripFieldLabel).filter(Boolean).join(' | ');
+  }
+
+  return {
+    nom,
+    telephone: phoneMatch.phone,
+    ville,
+    adresse,
+    produit,
+    variante,
+    prix,
+    commentaire
+  };
+}
+
 function parseLeadMessage(text, inventory) {
   if (!text || text.trim().length < 5) return null;
-  
+
+  // 0a. Try Strict Ordered Form FIRST (nom / ville / adresse / num / produit / [prix] / variant / [commentaire])
+  const structured = parseStructuredForm(text, inventory);
+  if (structured && structured.telephone) {
+    return structured;
+  }
+
   let remaining = text.trim();
   const result = {};
 
