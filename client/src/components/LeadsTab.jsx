@@ -22,7 +22,10 @@ import {
   Edit3,
   RotateCcw,
   RefreshCw,
-  X
+  X,
+  Boxes,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { ConfirmationBadge } from './StatusBadge';
 import { EditLeadModal } from './EditLeadModal';
@@ -50,6 +53,7 @@ export function LeadsTab({
   const [relanceForm, setRelanceForm] = useState({ nom: '', telephone: '', adresse: '', ville: '', prix: '', commentaire: '' });
   const [executingRelance, setExecutingRelance] = useState(false);
   const [relanceError, setRelanceError] = useState('');
+  const [showStockCockpit, setShowStockCockpit] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterAgent, setFilterAgent] = useState('ALL');
@@ -205,6 +209,7 @@ export function LeadsTab({
         lead.nom?.toLowerCase().includes(term) ||
         lead.telephone?.includes(term) ||
         lead.produit?.toLowerCase().includes(term) ||
+        lead.variante?.toLowerCase().includes(term) ||
         lead.ville?.toLowerCase().includes(term) ||
         lead.adresse?.toLowerCase().includes(term);
 
@@ -213,6 +218,10 @@ export function LeadsTab({
           ? true
           : filterStatus === 'RAPPEL'
           ? lead.confirmation?.startsWith('Pas de reponse') || lead.confirmation === 'Att de répondre'
+          : filterStatus === 'NO_ANSWER'
+          ? lead.confirmation?.startsWith('Pas de reponse')
+          : filterStatus === 'ATTENTE'
+          ? !lead.confirmation || lead.confirmation === 'Nouveau' || lead.confirmation === 'Att de répondre'
           : filterStatus === 'RESERVE'
           ? lead.confirmation === 'Réserve'
           : filterStatus === 'ANNULER'
@@ -239,43 +248,100 @@ export function LeadsTab({
     ).sort((a, b) => parseDateOrCreatedAtToTime(b) - parseDateOrCreatedAtToTime(a));
   }, [statusAndSearchFiltered, dateFilter, exactDate, customStart, customEnd]);
 
-  // Lead KPI calculations
+  // Lead KPI calculations (computed across ALL active leads in date range so clicking a card never zeroes others)
+  const activeLeadsInDateRange = useMemo(() => {
+    const active = (leads || []).filter(
+      l => l.confirmation !== 'Valider' && l.confirmation !== 'Converti' && !l.convertedOrderId
+    );
+    return filterByDate(active, dateFilter, exactDate, customStart, customEnd, getLeadCandidateDates);
+  }, [leads, dateFilter, exactDate, customStart, customEnd]);
+
   const leadStats = useMemo(() => {
-    const total = filteredLeads.length;
-    let converted = 0;
-    let pending = 0;
-    let noAnswer = 0;
+    let reserve = 0;
+    let noAnswer1 = 0;
+    let noAnswer2 = 0;
+    let noAnswer3 = 0;
+    let attente = 0;
     let canceled = 0;
     let totalPotentialValue = 0;
 
-    filteredLeads.forEach((l) => {
+    activeLeadsInDateRange.forEach((l) => {
       const conf = String(l.confirmation || '');
       const price = parseFloat(l.prix) || 0;
       totalPotentialValue += price;
 
-      if (conf === 'Converti' || conf === 'Valider') {
-        converted++;
+      if (conf === 'Réserve') {
+        reserve++;
+      } else if (conf === 'Pas de reponse 1') {
+        noAnswer1++;
+      } else if (conf === 'Pas de reponse 2') {
+        noAnswer2++;
       } else if (conf.startsWith('Pas de reponse')) {
-        noAnswer++;
+        noAnswer3++;
       } else if (conf === 'Annuler') {
         canceled++;
       } else {
-        pending++;
+        attente++;
       }
     });
 
-    const conversionRate = total > 0 ? Math.round((converted / total) * 100) : 0;
-
     return {
-      total,
-      converted,
-      pending,
-      noAnswer,
+      total: activeLeadsInDateRange.length,
+      reserve,
+      noAnswer: noAnswer1 + noAnswer2 + noAnswer3,
+      noAnswer1,
+      noAnswer2,
+      noAnswer3,
+      attente,
       canceled,
-      conversionRate,
       totalPotentialValue
     };
-  }, [filteredLeads]);
+  }, [activeLeadsInDateRange]);
+
+  // 📦 Live Stock vs Pending Leads per Variant (helps agent see exact stock capacity before confirming!)
+  const stockVsLeadsSummary = useMemo(() => {
+    if (!inventory || inventory.length === 0) return [];
+    const normT = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    const normV = (s) => normT(s).replace(/[^a-z0-9]/g, '');
+
+    return inventory
+      .map(item => {
+        const ip = normT(item.produit);
+        const iv = normV(item.variante);
+        let reserveCount = 0;
+        let pendingCount = 0;
+
+        for (const l of activeLeadsInDateRange) {
+          if (l.confirmation === 'Annuler') continue;
+          const lp = normT(l.produit);
+          const lv = normV(l.variante);
+          if (!lp || !ip) continue;
+          const pMatch = ip === lp || lp.includes(ip) || ip.includes(lp);
+          if (!pMatch) continue;
+          const vMatch = (!iv && !lv) || (iv && lv && (iv === lv || lv.includes(iv) || iv.includes(lv)));
+          if (!vMatch) continue;
+
+          const qty = Number(l.quantite) || 1;
+          if (l.confirmation === 'Réserve') reserveCount += qty;
+          else pendingCount += qty;
+        }
+
+        const restant = Number(item.stockRestant) || 0;
+        const dispo = item.stockDisponible !== undefined ? Number(item.stockDisponible) : (restant - reserveCount);
+        return {
+          id: item.id,
+          produit: item.produit,
+          variante: item.variante || 'Standard',
+          restant,
+          dispo,
+          reserveCount,
+          pendingCount,
+          totalDemand: reserveCount + pendingCount
+        };
+      })
+      .filter(x => x.totalDemand > 0 || x.restant > 0)
+      .sort((a, b) => b.totalDemand - a.totalDemand || a.dispo - b.dispo);
+  }, [inventory, activeLeadsInDateRange]);
 
   const exportLeadsToCSV = () => {
     exportToCSV(filteredLeads, 'leads_cod', [
@@ -337,61 +403,151 @@ export function LeadsTab({
         </div>
       )}
 
-      {/* Top KPI Ribbon for Call Center / Confirmation */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:border-slate-300 transition-all">
+      {/* Top Clickable Status KPI Ribbon for Agents & Confirmation */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <button
+          type="button"
+          onClick={() => setFilterStatus('ALL')}
+          className={`text-left bg-white p-4 rounded-2xl border shadow-xs transition-all cursor-pointer ${
+            filterStatus === 'ALL' ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200/80 hover:border-slate-300'
+          }`}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-            <span>Total Leads</span>
+            <span>Total À Traiter</span>
             <Users className="w-4 h-4 text-slate-400" />
           </div>
           <p className="text-2xl font-black text-slate-900 mt-1">{leadStats.total}</p>
-          <span className="text-[10px] text-slate-400 font-medium">prospects enregistrés</span>
-        </div>
+          <span className="text-[10px] text-slate-400 font-semibold">
+            {leadStats.totalPotentialValue.toLocaleString()} DH potentiel
+          </span>
+        </button>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:border-emerald-200 transition-all">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-            <span>Leads Convertis</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+        <button
+          type="button"
+          onClick={() => setFilterStatus(filterStatus === 'RESERVE' ? 'ALL' : 'RESERVE')}
+          className={`text-left bg-white p-4 rounded-2xl border shadow-xs transition-all cursor-pointer ${
+            filterStatus === 'RESERVE' ? 'border-blue-600 ring-2 ring-blue-500/20 bg-blue-50/30' : 'border-blue-200/70 hover:border-blue-300'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs font-bold text-blue-700">
+            <span>📌 En Réserve</span>
+            <CheckCircle2 className="w-4 h-4 text-blue-600" />
           </div>
-          <div className="flex items-baseline gap-2 mt-1">
-            <span className="text-2xl font-black text-emerald-600">{leadStats.converted}</span>
-            <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-              {leadStats.conversionRate}%
-            </span>
-          </div>
-          <span className="text-[10px] text-emerald-600/70 font-medium">taux de confirmation</span>
-        </div>
+          <p className="text-2xl font-black text-blue-700 mt-1">{leadStats.reserve}</p>
+          <span className="text-[10px] text-blue-600/80 font-semibold">bloque le stock dispo</span>
+        </button>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:border-purple-200 transition-all">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-            <span>À Confirmer</span>
-            <Clock className="w-4 h-4 text-purple-500" />
-          </div>
-          <p className="text-2xl font-black text-purple-600 mt-1">{leadStats.pending}</p>
-          <span className="text-[10px] text-purple-600/70 font-medium">appels en attente</span>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:border-amber-200 transition-all">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-            <span>Pas de Réponse</span>
+        <button
+          type="button"
+          onClick={() => setFilterStatus(filterStatus === 'NO_ANSWER' ? 'ALL' : 'NO_ANSWER')}
+          className={`text-left bg-white p-4 rounded-2xl border shadow-xs transition-all cursor-pointer ${
+            filterStatus === 'NO_ANSWER' ? 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-50/30' : 'border-amber-200/70 hover:border-amber-300'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs font-bold text-amber-700">
+            <span>📵 Pas de Réponse</span>
             <AlertCircle className="w-4 h-4 text-amber-500" />
           </div>
           <p className="text-2xl font-black text-amber-600 mt-1">{leadStats.noAnswer}</p>
-          <span className="text-[10px] text-amber-600/70 font-medium">relance WhatsApp requise</span>
-        </div>
+          <span className="text-[10px] text-amber-700/80 font-bold">
+            1x: {leadStats.noAnswer1} • 2x: {leadStats.noAnswer2} • 3x: {leadStats.noAnswer3}
+          </span>
+        </button>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs col-span-2 sm:col-span-1 hover:border-rose-200 transition-all">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-            <span>Valeur Potentielle</span>
-            <TrendingUp className="w-4 h-4 text-rose-500" />
+        <button
+          type="button"
+          onClick={() => setFilterStatus(filterStatus === 'ATTENTE' ? 'ALL' : 'ATTENTE')}
+          className={`text-left bg-white p-4 rounded-2xl border shadow-xs transition-all cursor-pointer ${
+            filterStatus === 'ATTENTE' ? 'border-purple-600 ring-2 ring-purple-500/20 bg-purple-50/30' : 'border-purple-200/70 hover:border-purple-300'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs font-bold text-purple-700">
+            <span>⏳ Att. / Nouveau</span>
+            <Clock className="w-4 h-4 text-purple-500" />
           </div>
-          <p className="text-2xl font-black text-slate-900 mt-1">
-            {leadStats.totalPotentialValue.toLocaleString()}{' '}
-            <span className="text-xs font-normal text-slate-500">DH</span>
-          </p>
-          <span className="text-[10px] text-slate-400 font-medium">panier total des prospects</span>
-        </div>
+          <p className="text-2xl font-black text-purple-700 mt-1">{leadStats.attente}</p>
+          <span className="text-[10px] text-purple-600/80 font-semibold">à appeler en priorité</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFilterStatus(filterStatus === 'ANNULER' ? 'ALL' : 'ANNULER')}
+          className={`text-left bg-white p-4 rounded-2xl border shadow-xs col-span-2 sm:col-span-1 transition-all cursor-pointer ${
+            filterStatus === 'ANNULER' ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-50/30' : 'border-rose-200/70 hover:border-rose-300'
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs font-bold text-rose-600">
+            <span>❌ Annulés</span>
+            <XCircle className="w-4 h-4 text-rose-500" />
+          </div>
+          <p className="text-2xl font-black text-rose-600 mt-1">{leadStats.canceled}</p>
+          <span className="text-[10px] text-rose-500/80 font-semibold">leads annulés</span>
+        </button>
       </div>
+
+      {/* 📦 AGENT STOCK COCKPIT: Stock Disponible vs Réserve / En attente par Variante */}
+      {stockVsLeadsSummary.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowStockCockpit(!showStockCockpit)}
+            className="w-full px-4 py-3 flex items-center justify-between bg-slate-50/80 hover:bg-slate-100/70 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2 flex-wrap">
+              <Boxes className="w-4 h-4 text-amber-600" />
+              <span className="font-black text-slate-900 text-xs">
+                📦 Aperçu Stock Disponible vs Demandes en cours ({stockVsLeadsSummary.length} variantes)
+              </span>
+              <span className="text-[10px] text-slate-500 font-semibold">
+                Pour savoir exactement combien confirmer selon le stock restant
+              </span>
+            </div>
+            {showStockCockpit ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
+          </button>
+
+          {showStockCockpit && (
+            <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-2.5 max-h-56 overflow-y-auto">
+              {stockVsLeadsSummary.map(s => {
+                const isNeg = s.dispo < 0;
+                const isZero = s.dispo === 0;
+                return (
+                  <div
+                    key={s.id}
+                    onClick={() => setSearchTerm(s.variante === 'Standard' ? s.produit : s.variante)}
+                    title="Cliquez pour filtrer les leads de cette variante"
+                    className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all hover:shadow-xs ${
+                      isNeg
+                        ? 'bg-rose-50/70 border-rose-200'
+                        : isZero
+                        ? 'bg-amber-50/70 border-amber-200'
+                        : 'bg-emerald-50/40 border-emerald-200/80'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-black text-slate-500 uppercase truncate">{s.produit}</span>
+                      <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                        isNeg
+                          ? 'bg-rose-600 text-white'
+                          : isZero
+                          ? 'bg-amber-500 text-white'
+                          : 'bg-emerald-600 text-white'
+                      }`}>
+                        {s.dispo > 0 ? `+${s.dispo}` : s.dispo} dispo
+                      </span>
+                    </div>
+                    <div className="font-black text-slate-900 text-xs mt-0.5 truncate">{s.variante}</div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-600 font-bold mt-1.5 pt-1 border-t border-slate-200/60">
+                      <span>Stock: {s.restant}</span>
+                      <span className="text-blue-700">Rés: {s.reserveCount}</span>
+                      {s.pendingCount > 0 && <span className="text-amber-700">Att: {s.pendingCount}</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Top Header & Actions */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
