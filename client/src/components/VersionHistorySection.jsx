@@ -58,6 +58,7 @@ export function VersionHistorySection({ onShowToast, onRestored }) {
   const [snapshots, setSnapshots] = useState([]);
   const [retentionDays, setRetentionDays] = useState(15);
   const [entityFilter, setEntityFilter] = useState('ALL');
+  const [originFilter, setOriginFilter] = useState('ALL'); // 'ALL' | 'manual' | 'auto'
   const [expandedId, setExpandedId] = useState(null);
   const [restoringId, setRestoringId] = useState(null);
   const [creatingSnap, setCreatingSnap] = useState(false);
@@ -155,10 +156,17 @@ export function VersionHistorySection({ onShowToast, onRestored }) {
     }
   };
 
+  const manualCount = useMemo(() => revisions.filter(r => r.origin !== 'auto').length, [revisions]);
+  const autoCount = useMemo(() => revisions.filter(r => r.origin === 'auto').length, [revisions]);
+
   const filteredRevisions = useMemo(() => {
-    if (entityFilter === 'ALL') return revisions;
-    return revisions.filter(r => r.entity === entityFilter);
-  }, [revisions, entityFilter]);
+    return revisions.filter(r => {
+      if (entityFilter !== 'ALL' && r.entity !== entityFilter) return false;
+      if (originFilter === 'manual' && r.origin === 'auto') return false;
+      if (originFilter === 'auto' && r.origin !== 'auto') return false;
+      return true;
+    });
+  }, [revisions, entityFilter, originFilter]);
 
   // Group revisions by Google-Sheets-style buckets
   const groupedRevisions = useMemo(() => {
@@ -248,18 +256,47 @@ export function VersionHistorySection({ onShowToast, onRestored }) {
         {/* LEFT (2 cols): Google-Sheets-Style Revision Timeline */}
         <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
           <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <Filter className="w-4 h-4 text-slate-400" />
               <span className="font-black text-slate-900 text-sm">
-                Historique des modifications ({filteredRevisions.length})
+                Modifications ({filteredRevisions.length})
               </span>
+              <div className="flex items-center bg-slate-100 p-0.5 rounded-xl text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setOriginFilter('ALL')}
+                  className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all ${
+                    originFilter === 'ALL' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Tout ({revisions.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOriginFilter('manual')}
+                  className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all ${
+                    originFilter === 'manual' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  👤 Manuel ({manualCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOriginFilter('auto')}
+                  className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all ${
+                    originFilter === 'auto' ? 'bg-cyan-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  🤖 Automatique ({autoCount})
+                </button>
+              </div>
             </div>
             <select
               value={entityFilter}
               onChange={e => setEntityFilter(e.target.value)}
               className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-white cursor-pointer"
             >
-              <option value="ALL">Toutes les versions</option>
+              <option value="ALL">Toutes les sections</option>
               <option value="inventory">📦 Inventaire</option>
               <option value="order">🚚 Commandes</option>
               <option value="lead">📞 Leads</option>
@@ -309,6 +346,13 @@ export function VersionHistorySection({ onShowToast, onRestored }) {
                                   </span>
                                   <span className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${meta.cls}`}>
                                     {meta.label}
+                                  </span>
+                                  <span className={`px-1.5 py-0.5 rounded-md text-[9px] font-black ${
+                                    rev.origin === 'auto'
+                                      ? 'bg-cyan-50 text-cyan-800 border border-cyan-200'
+                                      : 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                  }`}>
+                                    {rev.origin === 'auto' ? '🤖 Auto' : '👤 Manuel'}
                                   </span>
                                   <span className={`inline-flex items-center gap-1 text-[10px] font-bold ${
                                     rev.action === 'DELETE' ? 'text-rose-600' : rev.action === 'CREATE' ? 'text-emerald-600' : 'text-indigo-600'

@@ -2137,6 +2137,16 @@ app.post('/api/webhooks/maberr', async (req, res) => {
     });
 
     if (changed) {
+      versionHistoryService.recordRevision(db, {
+        actor: 'Système (Maberr)',
+        origin: 'auto',
+        entity: 'order',
+        action: 'UPDATE',
+        entityId: order.id,
+        summary: `Webhook Maberr : ${codeSuivi} → ${label}`,
+        before: { ...order },
+        after: { ...updated }
+      });
       db.logAction('MABERR_WEBHOOK', `Webhook Maberr: ${codeSuivi} → ${label}`);
       try {
         await sendStatusWhatsApp(updated, normalized);
@@ -2203,6 +2213,16 @@ app.post('/api/webhooks/forcelog', async (req, res) => {
     });
 
     if (changed) {
+      versionHistoryService.recordRevision(db, {
+        actor: 'Système (Forcelog)',
+        origin: 'auto',
+        entity: 'order',
+        action: 'UPDATE',
+        entityId: order.id,
+        summary: `Webhook Forcelog : ${codeSuivi} → ${label}`,
+        before: { ...order },
+        after: { ...updated }
+      });
       db.logAction('FORCELOG_WEBHOOK', `Webhook Forcelog: ${codeSuivi} → ${label}`);
       try {
         await sendStatusWhatsApp(updated, normalized);
@@ -2722,17 +2742,22 @@ app.get('/api/versions', requireAdmin, (req, res) => {
   try {
     const pruned = versionHistoryService.pruneAll(db);
     const settings = db.getSettings();
-    const revisions = (settings.versionHistory || []).map(r => ({
-      id: r.id,
-      timestamp: r.timestamp,
-      actor: r.actor,
-      entity: r.entity,
-      action: r.action,
-      entityId: r.entityId,
-      summary: r.summary,
-      changes: r.changes || [],
-      canRestore: Boolean(r.before || r.action === 'CREATE')
-    }));
+    const revisions = (settings.versionHistory || []).map(r => {
+      const inferredOrigin = r.origin
+        || (String(r.actor || '').toLowerCase().includes('syst') || /webhook|sync|auto/i.test(String(r.summary || '')) ? 'auto' : 'manual');
+      return {
+        id: r.id,
+        timestamp: r.timestamp,
+        actor: r.actor,
+        origin: inferredOrigin,
+        entity: r.entity,
+        action: r.action,
+        entityId: r.entityId,
+        summary: r.summary,
+        changes: r.changes || [],
+        canRestore: Boolean(r.before || r.action === 'CREATE')
+      };
+    });
     const snapshots = (settings.versionSnapshots || []).map(s => ({
       id: s.id,
       timestamp: s.timestamp,

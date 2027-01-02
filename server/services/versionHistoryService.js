@@ -58,7 +58,7 @@ function pruneList(list = [], retentionDays = 15, maxItems = MAX_REVISIONS) {
     .slice(0, maxItems);
 }
 
-function recordRevision(db, { actor = 'admin', entity, action, entityId, summary, before = null, after = null }) {
+function recordRevision(db, { actor = 'admin', origin = 'manual', entity, action, entityId, summary, before = null, after = null }) {
   try {
     const settings = db.getSettings();
     const retentionDays = getRetentionDays(settings);
@@ -71,6 +71,7 @@ function recordRevision(db, { actor = 'admin', entity, action, entityId, summary
       id: 'rev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
       timestamp: new Date().toISOString(),
       actor: String(actor || 'admin'),
+      origin: origin === 'auto' ? 'auto' : 'manual',
       entity: String(entity || 'system'),
       action: String(action || 'UPDATE'),
       entityId: String(entityId || ''),
