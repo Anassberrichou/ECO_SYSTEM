@@ -955,6 +955,7 @@ export function App() {
             team={team}
             leads={leads}
             orders={orders}
+            inventory={inventory}
             stats={stats}
             onAddMember={handleAddTeamMember}
             onDeleteMember={handleDeleteTeamMember}

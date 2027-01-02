@@ -1238,8 +1238,12 @@ class SupabaseDatabase {
   // ─── USERS (Secured with scrypt password hashing + Supabase persistence) ───
   getUsers(includeAdminVault = false) {
     const vault = this.data.settings?.agentCodeVault || {};
+    const prodPerms = this.data.settings?.agentAllowedProducts || {};
     return this.data.users.map(u => {
-      const safe = sanitizeUser(u);
+      const safe = {
+        ...sanitizeUser(u),
+        allowedProducts: Array.isArray(prodPerms[u.id]) ? prodPerms[u.id] : []
+      };
       if (includeAdminVault) {
         // Reveal AES-GCM encrypted code for Admin only (or legacy plaintext if not yet upgraded)
         const dec = decryptVaultCode(vault[u.id]);
@@ -1248,6 +1252,17 @@ class SupabaseDatabase {
       }
       return safe;
     });
+  }
+
+  _saveAgentAllowedProducts(userId, productsArr) {
+    const nextPerms = { ...(this.data.settings?.agentAllowedProducts || {}) };
+    const clean = [...new Set((Array.isArray(productsArr) ? productsArr : []).map(p => String(p || '').trim()).filter(Boolean))];
+    if (clean.length > 0) {
+      nextPerms[userId] = clean;
+    } else {
+      delete nextPerms[userId];
+    }
+    this.updateSettings({ agentAllowedProducts: nextPerms });
   }
 
   _saveAgentVaultCode(userId, plainPassword) {
@@ -1261,7 +1276,13 @@ class SupabaseDatabase {
   }
 
   getUserById(id) {
-    return sanitizeUser(this.data.users.find(u => u.id === id) || null);
+    const u = this.data.users.find(x => x.id === id) || null;
+    if (!u) return null;
+    const prodPerms = this.data.settings?.agentAllowedProducts || {};
+    return {
+      ...sanitizeUser(u),
+      allowedProducts: Array.isArray(prodPerms[u.id]) ? prodPerms[u.id] : []
+    };
   }
 
   _getRawUserById(id) {
@@ -1294,7 +1315,11 @@ class SupabaseDatabase {
       );
     }
 
-    return sanitizeUser(user);
+    const prodPerms = this.data.settings?.agentAllowedProducts || {};
+    return {
+      ...sanitizeUser(user),
+      allowedProducts: Array.isArray(prodPerms[user.id]) ? prodPerms[user.id] : []
+    };
   }
 
   addUser(userData) {
@@ -1328,6 +1353,9 @@ class SupabaseDatabase {
     };
     this.data.users.push(user);
     this._saveAgentVaultCode(user.id, rawPassword);
+    if (Array.isArray(userData.allowedProducts)) {
+      this._saveAgentAllowedProducts(user.id, userData.allowedProducts);
+    }
     const prismaRole = user.role === 'admin' ? 'STORE_ADMIN' : 'AGENT';
     this._persist('addUser', () =>
       this.prisma.user.create({
@@ -1388,6 +1416,9 @@ class SupabaseDatabase {
     this.data.users[idx] = updated;
     if (newPlainForVault) {
       this._saveAgentVaultCode(id, newPlainForVault);
+    }
+    if (Array.isArray(updates.allowedProducts)) {
+      this._saveAgentAllowedProducts(id, updates.allowedProducts);
     }
     const prismaRole = updated.role === 'admin' ? 'STORE_ADMIN' : 'AGENT';
     this._persist('updateUser', () =>

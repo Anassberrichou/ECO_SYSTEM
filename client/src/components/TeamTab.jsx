@@ -69,6 +69,7 @@ export function TeamTab({
   team = [],
   leads = [],
   orders = [],
+  inventory = [],
   stats,
   onDeleteMember,
   onOpenNewAgentModal,
@@ -81,8 +82,29 @@ export function TeamTab({
   const [newPassword, setNewPassword] = useState('');
   const [editingPhoneUserId, setEditingPhoneUserId] = useState(null);
   const [newPhone, setNewPhone] = useState('');
+  const [editingProductsUser, setEditingProductsUser] = useState(null);
+  const [selectedProductsDraft, setSelectedProductsDraft] = useState([]);
+  const [savingProducts, setSavingProducts] = useState(false);
   const [revealedIds, setRevealedIds] = useState({});
   const [selectedAgentModal, setSelectedAgentModal] = useState(null);
+
+  // All unique products in catalog (case-insensitive canonical names)
+  const catalogProducts = useMemo(() => {
+    const map = new Map();
+    inventory.forEach(i => {
+      const n = String(i.produit || '').trim();
+      if (n && !map.has(n.toLowerCase())) map.set(n.toLowerCase(), n);
+    });
+    orders.forEach(o => {
+      const n = String(o.marchandise || '').trim();
+      if (n && !map.has(n.toLowerCase())) map.set(n.toLowerCase(), n);
+    });
+    leads.forEach(l => {
+      const n = String(l.produit || '').trim();
+      if (n && !map.has(n.toLowerCase())) map.set(n.toLowerCase(), n);
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [inventory, orders, leads]);
 
   // Date filter for real agent performance
   const [dateFilter, setDateFilter] = useState('all');
@@ -150,6 +172,43 @@ export function TeamTab({
       }
     } catch (err) {
       onShowToast?.('error', 'Erreur lors de la mise à jour du téléphone.');
+    }
+  };
+
+  const openProductPermissionsModal = (u) => {
+    setEditingProductsUser(u);
+    setSelectedProductsDraft(Array.isArray(u.allowedProducts) ? [...u.allowedProducts] : []);
+  };
+
+  const toggleDraftProduct = (prod) => {
+    setSelectedProductsDraft(prev =>
+      prev.includes(prod) ? prev.filter(p => p !== prod) : [...prev, prod]
+    );
+  };
+
+  const handleSaveProductPermissions = async () => {
+    if (!editingProductsUser) return;
+    setSavingProducts(true);
+    try {
+      const res = await api.updateUser(editingProductsUser.id, {
+        allowedProducts: selectedProductsDraft
+      });
+      if (res.success) {
+        onShowToast?.(
+          'success',
+          selectedProductsDraft.length > 0
+            ? `📦 Accès limité à [${selectedProductsDraft.join(', ')}] pour ${editingProductsUser.nom} !`
+            : `🌐 Accès à tous les produits réactivé pour ${editingProductsUser.nom} !`
+        );
+        setEditingProductsUser(null);
+        loadUsers();
+      } else {
+        onShowToast?.('error', res.message || 'Échec de la mise à jour.');
+      }
+    } catch (err) {
+      onShowToast?.('error', 'Erreur mise à jour permissions produits.');
+    } finally {
+      setSavingProducts(false);
     }
   };
 
@@ -566,6 +625,7 @@ export function TeamTab({
                   <th className="pb-3">Nom</th>
                   <th className="pb-3">Rôle Système</th>
                   <th className="pb-3">Statut</th>
+                  <th className="pb-3">📦 Produits Autorisés</th>
                   <th className="pb-3">Téléphone</th>
                   <th className="pb-3 text-right pr-3">Actions</th>
                 </tr>
@@ -623,6 +683,32 @@ export function TeamTab({
                         }`}>
                           {isInactive ? '🚫 Suspendu' : '✅ Actif'}
                         </span>
+                      </td>
+                      <td className="py-3">
+                        {u.role === 'admin' ? (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                            👑 Accès total
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openProductPermissionsModal(u)}
+                            className="flex items-center gap-1 flex-wrap text-left cursor-pointer group"
+                            title="Cliquez pour choisir les produits que cet agent peut voir (Inventaire, Leads, Commandes)"
+                          >
+                            {Array.isArray(u.allowedProducts) && u.allowedProducts.length > 0 ? (
+                              u.allowedProducts.map(p => (
+                                <span key={p} className="px-2 py-0.5 rounded-md text-[10px] font-black bg-blue-50 text-blue-800 border border-blue-200 group-hover:bg-blue-100">
+                                  📦 {p}
+                                </span>
+                              ))
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 group-hover:bg-blue-50 group-hover:text-blue-700">
+                                🌐 Tous (Choisir)
+                              </span>
+                            )}
+                          </button>
+                        )}
                       </td>
                       <td className="py-3 font-mono text-slate-500">
                         {editingPhoneUserId === u.id ? (
@@ -739,6 +825,108 @@ export function TeamTab({
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* PER-AGENT PRODUCT PERMISSIONS MODAL */}
+      {editingProductsUser && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setEditingProductsUser(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-blue-50/60">
+              <div className="flex items-center gap-2">
+                <Package className="w-5 h-5 text-blue-600" />
+                <div>
+                  <h3 className="font-black text-slate-900 text-sm">
+                    Produits autorisés — {editingProductsUser.nom}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Cet agent ne verra que l'Inventaire, les Leads et les Commandes des produits cochés.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingProductsUser(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 max-h-[60vh] overflow-y-auto">
+              <button
+                type="button"
+                onClick={() => setSelectedProductsDraft([])}
+                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                  selectedProductsDraft.length === 0
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <span>🌐 Tous les produits (aucune restriction)</span>
+                {selectedProductsDraft.length === 0 && <Check className="w-4 h-4 text-emerald-600" />}
+              </button>
+
+              <div className="text-[10px] font-black uppercase text-slate-400 pt-1">
+                Ou sélectionner des produits spécifiques :
+              </div>
+
+              {catalogProducts.length === 0 ? (
+                <div className="text-xs text-slate-400 text-center py-4">
+                  Aucun produit trouvé dans l'inventaire.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2">
+                  {catalogProducts.map(prod => {
+                    const checked = selectedProductsDraft.includes(prod);
+                    return (
+                      <button
+                        key={prod}
+                        type="button"
+                        onClick={() => toggleDraftProduct(prod)}
+                        className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-black cursor-pointer transition-all ${
+                          checked
+                            ? 'bg-blue-50 border-blue-400 text-blue-900 shadow-xs'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>📦 {prod}</span>
+                        <span className={`w-5 h-5 rounded-md flex items-center justify-center border ${
+                          checked ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300 bg-white'
+                        }`}>
+                          {checked && <Check className="w-3.5 h-3.5" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingProductsUser(null)}
+                className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={savingProducts}
+                onClick={handleSaveProductPermissions}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs cursor-pointer shadow-xs disabled:opacity-50"
+              >
+                {savingProducts ? 'Enregistrement...' : '✅ Enregistrer les accès'}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -38,7 +38,7 @@ const { parseLeadMessage } = require('./services/leadParser');
 
 // Helper: Auto-detect which Agent sent a Lead in WhatsApp Group
 // Priority: 1) Sender WhatsApp Phone -> 2) Explicit "agent:" or WhatsApp pushName -> 3) Only 1 active agent -> 4) Non assigné
-function resolveWhatsAppLeadAgent(msg, text, dbInstance) {
+function resolveWhatsAppLeadAgent(msg, text, dbInstance, parsedProduct = '') {
   try {
     const users = typeof dbInstance.getUsers === 'function' ? dbInstance.getUsers(false) : [];
     const activeAgents = users.filter(u => u.role !== 'admin' && u.statut !== 'Inactif');
@@ -88,6 +88,21 @@ function resolveWhatsAppLeadAgent(msg, text, dbInstance) {
       if (found) return found.nom || found.username;
     }
 
+    // 2c. Product-based routing: if ONLY 1 active agent is explicitly assigned to this product
+    const normProd = norm(parsedProduct);
+    if (normProd) {
+      const prodAgents = activeAgents.filter(u =>
+        Array.isArray(u.allowedProducts) &&
+        u.allowedProducts.some(p => {
+          const np = norm(p);
+          return np && (np === normProd || normProd.includes(np) || np.includes(normProd));
+        })
+      );
+      if (prodAgents.length === 1) {
+        return prodAgents[0].nom || prodAgents[0].username;
+      }
+    }
+
     // 3. Single Active Agent Rule: if ONLY 1 non-admin agent is active, attribute automatically to them!
     if (activeAgents.length === 1) {
       return activeAgents[0].nom || activeAgents[0].username;
@@ -120,7 +135,7 @@ whatsappService.local.onLeadParsed = async (text, groupJid, msg) => {
       return;
     }
 
-    const detectedAgent = resolveWhatsAppLeadAgent(msg, text, db);
+    const detectedAgent = resolveWhatsAppLeadAgent(msg, text, db, parsed.produit);
 
     // Build lead object
     const today = new Date();
@@ -326,6 +341,29 @@ function getActorName(req) {
   return 'admin';
 }
 
+function getAllowedProductsForReq(req) {
+  try {
+    const authHeader = req?.headers?.['authorization'];
+    const token = authHeader && authHeader.split(' ')[1];
+    if (!token) return null;
+    const session = verifySessionToken(token);
+    if (!session || session.role === 'admin') return null;
+    const perms = db.getSettings()?.agentAllowedProducts || {};
+    const list = perms[session.id];
+    if (!Array.isArray(list) || list.length === 0) return null;
+    return list.map(p => String(p || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()).filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
+function matchesAllowedProducts(productName, allowedLower) {
+  if (!allowedLower || allowedLower.length === 0) return true;
+  const normP = String(productName || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  if (!normP) return false;
+  return allowedLower.some(a => normP === a || normP.includes(a) || a.includes(normP));
+}
+
 function requireAuth(req, res, next) {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
@@ -505,7 +543,9 @@ app.get('/api/statuses', (req, res) => {
 
 // ─── LEADS ROUTES ───────────────────────────────────────────
 app.get('/api/leads', (req, res) => {
-  const leads = db.getLeads();
+  const allowed = getAllowedProductsForReq(req);
+  let leads = db.getLeads();
+  if (allowed) leads = leads.filter(l => matchesAllowedProducts(l.produit, allowed));
   res.json({ success: true, data: leads });
 });
 
@@ -705,7 +745,9 @@ app.post('/api/leads/:id/send-whatsapp', async (req, res) => {
 
 // ─── ORDERS ROUTES ──────────────────────────────────────────
 app.get('/api/orders', (req, res) => {
-  const orders = db.getOrders();
+  const allowed = getAllowedProductsForReq(req);
+  let orders = db.getOrders();
+  if (allowed) orders = orders.filter(o => matchesAllowedProducts(o.marchandise, allowed));
   res.json({ success: true, data: orders });
 });
 
@@ -1688,7 +1730,9 @@ app.post('/api/forcelog/test', async (req, res) => {
 
 // ─── INVENTORY ROUTES ───────────────────────────────────────
 app.get('/api/inventory', (req, res) => {
-  const items = db.getInventoryWithCalculations();
+  const allowed = getAllowedProductsForReq(req);
+  let items = db.getInventoryWithCalculations();
+  if (allowed) items = items.filter(i => matchesAllowedProducts(i.produit, allowed));
   res.json({ success: true, data: items });
 });
 
@@ -2078,7 +2122,9 @@ app.get('/api/finance/advanced', (req, res) => {
 // ─── 👟 PRODUITS (PRODUCTS MANAGEMENT API) ────────────────────
 app.get('/api/products', (req, res) => {
   try {
-    const products = db.getProducts();
+    const allowed = getAllowedProductsForReq(req);
+    let products = db.getProducts();
+    if (allowed) products = products.filter(p => matchesAllowedProducts(p.nom, allowed));
     const stats = db.getProductsStats();
     res.json({ success: true, data: products, stats });
   } catch (err) {
