@@ -39,9 +39,9 @@
     --app-bg: #0d0f10;
     --card-bg: #15181b;
     --card-subtle: #1c2024;
-    --card-border: #252a30;
-    --text-main: #f3f5f6;
-    --text-muted: #939ca6;
+    --card-border: #282e35;
+    --text-main: #f5f7f8;
+    --text-muted: #adb6c0;
 
     --accent: #b4f745;
     --accent-hover: #a3e635;
@@ -64,10 +64,10 @@
   [data-theme="northpay-amber"] {
     --app-bg: #0d0b0a;
     --card-bg: #161311;
-    --card-subtle: #1f1b18;
-    --card-border: #2b2521;
-    --text-main: #f5f2ef;
-    --text-muted: #a3988f;
+    --card-subtle: #201c19;
+    --card-border: #302924;
+    --text-main: #f7f4f1;
+    --text-muted: #b8aea5;
 
     --accent: #f97316;
     --accent-hover: #ea580c;
@@ -194,15 +194,18 @@
   border-color: var(--card-border) !important;
 }
 
-/* Crisp readable text hierarchy */
-:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-slate-900, .text-slate-800, .text-gray-900, .text-gray-800) {
+/* Crisp readable text hierarchy (WCAG high-contrast — never hide info) */
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-black, .text-slate-900, .text-slate-800, .text-gray-900, .text-gray-800, .text-zinc-900, .text-zinc-800) {
   color: var(--text-main) !important;
 }
-:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-slate-700, .text-slate-600, .text-gray-700, .text-gray-600) {
-  color: #cbd5e1 !important;
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-slate-700, .text-slate-600, .text-gray-700, .text-gray-600, .text-zinc-700, .text-zinc-600) {
+  color: #dce3ea !important;
 }
-:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-slate-500, .text-slate-400, .text-gray-500, .text-gray-400) {
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-slate-500, .text-slate-400, .text-gray-500, .text-gray-400, .text-zinc-500) {
   color: var(--text-muted) !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.bg-slate-900, .bg-slate-800) {
+  border: 1px solid var(--card-border);
 }
 
 /* Pastel status badges & tinted cards -> rich translucent dark badges */
