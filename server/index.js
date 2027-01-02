@@ -309,11 +309,13 @@ function verifySessionToken(token) {
     if (payload.pv && getPasswordFingerprint(payload.userId) !== payload.pv) return null;
 
     return {
+      id: liveUser.id,
       userId: liveUser.id,
       username: liveUser.username,
       role: liveUser.role,
       nom: liveUser.nom,
-      telephone: liveUser.telephone || ''
+      telephone: liveUser.telephone || '',
+      allowedProducts: Array.isArray(liveUser.allowedProducts) ? liveUser.allowedProducts : []
     };
   } catch {
     return null;
@@ -348,8 +350,11 @@ function getAllowedProductsForReq(req) {
     if (!token) return null;
     const session = verifySessionToken(token);
     if (!session || session.role === 'admin') return null;
+    const uid = session.userId || session.id;
     const perms = db.getSettings()?.agentAllowedProducts || {};
-    const list = perms[session.id];
+    const list = Array.isArray(session.allowedProducts) && session.allowedProducts.length > 0
+      ? session.allowedProducts
+      : perms[uid];
     if (!Array.isArray(list) || list.length === 0) return null;
     return list.map(p => String(p || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()).filter(Boolean);
   } catch {
