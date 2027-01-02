@@ -36,6 +36,70 @@ whatsappService.local.init().catch(e => console.error('Error initializing Local 
 // ─── LEADS GROUP PARSER HOOK ──────────────────────────────────────────────
 const { parseLeadMessage } = require('./services/leadParser');
 
+// Helper: Auto-detect which Agent sent a Lead in WhatsApp Group
+// Priority: 1) Sender WhatsApp Phone -> 2) Explicit "agent:" or WhatsApp pushName -> 3) Only 1 active agent -> 4) Non assigné
+function resolveWhatsAppLeadAgent(msg, text, dbInstance) {
+  try {
+    const users = typeof dbInstance.getUsers === 'function' ? dbInstance.getUsers(false) : [];
+    const activeAgents = users.filter(u => u.role !== 'admin' && u.statut !== 'Inactif');
+    const allActiveUsers = users.filter(u => u.statut !== 'Inactif');
+
+    const last9 = (raw) => {
+      const d = String(raw || '').replace(/\D/g, '');
+      return d.length >= 9 ? d.slice(-9) : d;
+    };
+    const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+
+    // 1. Match by sender WhatsApp phone number (participantAlt or participant)
+    const senderJids = [msg?.key?.participantAlt, msg?.key?.participant, msg?.participant].filter(Boolean);
+    for (const jid of senderJids) {
+      if (String(jid).endsWith('@lid')) continue;
+      const sender9 = last9(String(jid).split('@')[0]);
+      if (sender9.length === 9) {
+        const match = allActiveUsers.find(u => u.telephone && last9(u.telephone) === sender9);
+        if (match) return match.nom || match.username;
+      }
+    }
+
+    // 2a. Explicit "agent: Name" inside message text
+    const explicitMatch = String(text || '').match(/agent\s*[:=-]\s*([^\n,;]+)/i);
+    if (explicitMatch && explicitMatch[1]) {
+      const wanted = norm(explicitMatch[1]);
+      const found = allActiveUsers.find(u => {
+        const n = norm(u.nom);
+        const un = norm(u.username);
+        return n === wanted || un === wanted || (n && wanted.includes(n)) || (un && wanted.includes(un));
+      });
+      if (found) return found.nom || found.username;
+      return explicitMatch[1].trim();
+    }
+
+    // 2b. Match by WhatsApp sender profile name (pushName)
+    const pushName = norm(msg?.pushName || '');
+    if (pushName.length >= 2) {
+      const found = allActiveUsers.find(u => {
+        const n = norm(u.nom);
+        const un = norm(u.username);
+        const first = n.split(' ')[0];
+        return (n && (pushName === n || pushName.includes(n) || n.includes(pushName)))
+          || (un && (pushName === un || pushName.includes(un)))
+          || (first && first.length >= 3 && pushName.includes(first));
+      });
+      if (found) return found.nom || found.username;
+    }
+
+    // 3. Single Active Agent Rule: if ONLY 1 non-admin agent is active, attribute automatically to them!
+    if (activeAgents.length === 1) {
+      return activeAgents[0].nom || activeAgents[0].username;
+    }
+
+    return 'Non assigné';
+  } catch (e) {
+    console.error('⚠️ [Leads Parser] Agent resolve error:', e.message);
+    return 'Non assigné';
+  }
+}
+
 // Set the callback on localWhatsAppService — called on every group message
 whatsappService.local.onLeadParsed = async (text, groupJid, msg) => {
   try {
@@ -56,6 +120,8 @@ whatsappService.local.onLeadParsed = async (text, groupJid, msg) => {
       return;
     }
 
+    const detectedAgent = resolveWhatsAppLeadAgent(msg, text, db);
+
     // Build lead object
     const today = new Date();
     const dateStr = `${String(today.getDate()).padStart(2,'0')}/${String(today.getMonth()+1).padStart(2,'0')}/${today.getFullYear()}`;
@@ -70,20 +136,22 @@ whatsappService.local.onLeadParsed = async (text, groupJid, msg) => {
       prix: parsed.prix,
       commentaire: parsed.commentaire || '',
       source: 'WhatsApp Groupe',
+      agent: detectedAgent,
       date: dateStr,
       confirmation: 'Réserve',
     };
 
     const lead = db.addLead(leadData);
-    console.log(`✅ [Leads Parser] Lead créé: ${lead.nom} - ${lead.produit} - ${lead.ville} - ${lead.prix} DH`);
+    console.log(`✅ [Leads Parser] Lead créé: ${lead.nom} - ${lead.produit} - ${lead.ville} - ${lead.prix} DH (Agent: ${lead.agent})`);
 
     // Sync to Google Sheet
     googleSheetSyncService.syncLead(lead).catch(e =>
       console.error('❌ [Leads Parser] Erreur sync Google Sheet:', e.message)
     );
 
-    // Send confirmation to group (with duplicate warning if applicable)
-    let confirmMsg = `✅ Lead enregistré!\n👤 *${lead.nom}*\n📱 ${lead.telephone}\n📦 ${lead.produit}${lead.variante ? ' - ' + lead.variante : ''}\n📍 ${lead.ville}\n💰 *${lead.prix} DH*`;
+    // Send confirmation to group (with duplicate warning + attributed Agent)
+    const agentLine = lead.agent && lead.agent !== 'Non assigné' ? `\n🎧 Agent: *${lead.agent}*` : '';
+    let confirmMsg = `✅ Lead enregistré!\n👤 *${lead.nom}*\n📱 ${lead.telephone}\n📦 ${lead.produit}${lead.variante ? ' - ' + lead.variante : ''}\n📍 ${lead.ville}\n💰 *${lead.prix} DH*${agentLine}`;
     if (lead.isDuplicate) {
       confirmMsg = `⚠️ *ATTENTION : DOUBLON DÉTECTÉ (<48h)*\n${lead.duplicateReason || 'Ce client a déjà commandé récemment.'}\n\n` + confirmMsg;
     }
@@ -496,7 +564,16 @@ app.put('/api/leads/:id', async (req, res) => {
     const oldLead = db.getLeadById(id);
     if (!oldLead) return res.status(404).json({ success: false, message: "Lead introuvable" });
 
-    const newValues = req.body;
+    const newValues = { ...req.body };
+    // Auto-assign logged-in agent if lead was unassigned
+    if ((!oldLead.agent || oldLead.agent === 'Non assigné') && !newValues.agent) {
+      const authHeader = req.headers['authorization'];
+      const token = authHeader && authHeader.split(' ')[1];
+      const session = token ? verifySessionToken(token) : null;
+      if (session && session.role !== 'admin') {
+        newValues.agent = session.nom || session.username;
+      }
+    }
     const updatedLead = db.updateLead(id, newValues);
 
     versionHistoryService.recordRevision(db, {

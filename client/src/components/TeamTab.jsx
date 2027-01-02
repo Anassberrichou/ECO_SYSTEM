@@ -79,6 +79,8 @@ export function TeamTab({
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [editingUserId, setEditingUserId] = useState(null);
   const [newPassword, setNewPassword] = useState('');
+  const [editingPhoneUserId, setEditingPhoneUserId] = useState(null);
+  const [newPhone, setNewPhone] = useState('');
   const [revealedIds, setRevealedIds] = useState({});
   const [selectedAgentModal, setSelectedAgentModal] = useState(null);
 
@@ -132,6 +134,22 @@ export function TeamTab({
       }
     } catch (err) {
       onShowToast?.('error', 'Erreur lors de la mise à jour du mot de passe.');
+    }
+  };
+
+  const handleUpdatePhone = async (userId) => {
+    try {
+      const res = await api.updateUser(userId, { telephone: newPhone.trim() });
+      if (res.success) {
+        onShowToast?.('success', '📱 Numéro WhatsApp de l’agent enregistré (détection auto activée) !');
+        setEditingPhoneUserId(null);
+        setNewPhone('');
+        loadUsers();
+      } else {
+        onShowToast?.('error', res.message || 'Échec de la mise à jour.');
+      }
+    } catch (err) {
+      onShowToast?.('error', 'Erreur lors de la mise à jour du téléphone.');
     }
   };
 
@@ -606,7 +624,45 @@ export function TeamTab({
                           {isInactive ? '🚫 Suspendu' : '✅ Actif'}
                         </span>
                       </td>
-                      <td className="py-3 font-mono text-slate-500">{u.telephone || '—'}</td>
+                      <td className="py-3 font-mono text-slate-500">
+                        {editingPhoneUserId === u.id ? (
+                          <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-300 shadow-xs w-fit">
+                            <input
+                              type="text"
+                              placeholder="06XXXXXXXX"
+                              value={newPhone}
+                              onChange={(e) => setNewPhone(e.target.value)}
+                              className="px-2 py-0.5 text-xs font-mono border-0 focus:outline-none w-28"
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleUpdatePhone(u.id)}
+                              className="p-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer"
+                              title="Enregistrer"
+                            >
+                              <Check className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setEditingPhoneUserId(null); setNewPhone(''); }}
+                              className="p-1 rounded-lg bg-slate-200 text-slate-700 cursor-pointer"
+                              title="Annuler"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => { setEditingPhoneUserId(u.id); setNewPhone(u.telephone || ''); }}
+                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-slate-100 text-slate-600 hover:text-slate-900 cursor-pointer transition-colors"
+                            title="Modifier le numéro WhatsApp (utilisé pour attribuer automatiquement les leads du groupe)"
+                          >
+                            <span>{u.telephone || '➕ Ajouter WhatsApp'}</span>
+                          </button>
+                        )}
+                      </td>
                       <td className="py-3 text-right pr-3">
                         <div className="flex items-center justify-end gap-1.5">
                           <button

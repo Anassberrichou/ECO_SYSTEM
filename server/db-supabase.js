@@ -234,32 +234,48 @@ class SupabaseDatabase {
       orderCode: l.orderCode || null
     }));
 
-    this.data.orders = ordersRows.map(o => ({
-      id: o.id,
-      date: o.date || '',
-      codeSuivi: o.codeSuivi || '',
-      destinataire: o.destinataire || '',
-      telephone: o.telephone || '',
-      ville: o.ville || '',
-      adresse: o.adresse || '',
-      marchandise: o.marchandise || '',
-      variante: o.variante || '',
-      quantite: Number(o.quantite) || 1,
-      prix: Number(o.prix) || 0,
-      commentaire: o.commentaire || '',
-      confirmation: o.confirmation || 'Valider',
-      transporteur: o.transporteur || 'maberr',
-      statut: o.statut || 'En attente',
-      statutLabel: o.statutLabel || o.statut || 'En attente',
-      interditOuvrir: Boolean(o.interditOuvrir),
-      echange: Boolean(o.echange),
-      interditEssaie: Boolean(o.interditEssaie),
-      maberrSent: Boolean(o.maberrSent),
-      lastSync: o.lastSync ? o.lastSync.toISOString() : null,
-      trackingHistory: Array.isArray(o.trackingHistory) ? o.trackingHistory : [],
-      importedFromSheet: Boolean(o.importedFromSheet),
-      createdAt: o.createdAt ? o.createdAt.toISOString() : new Date().toISOString()
-    }));
+    const leadAgentByOrderId = {};
+    const leadAgentByCode = {};
+    for (const l of this.data.leads) {
+      if (l.agent && l.agent !== 'Non assigné') {
+        if (l.convertedOrderId) leadAgentByOrderId[l.convertedOrderId] = l.agent;
+        if (l.orderCode) leadAgentByCode[String(l.orderCode).trim().toLowerCase()] = l.agent;
+      }
+    }
+
+    this.data.orders = ordersRows.map(o => {
+      const th = Array.isArray(o.trackingHistory) ? o.trackingHistory : [];
+      const metaAgent = th.find(h => h && h.agentOwner)?.agentOwner || '';
+      const codeKey = String(o.codeSuivi || '').trim().toLowerCase();
+      const resolvedAgent = metaAgent || leadAgentByOrderId[o.id] || (codeKey ? leadAgentByCode[codeKey] : '') || '';
+      return {
+        id: o.id,
+        date: o.date || '',
+        codeSuivi: o.codeSuivi || '',
+        destinataire: o.destinataire || '',
+        telephone: o.telephone || '',
+        ville: o.ville || '',
+        adresse: o.adresse || '',
+        marchandise: o.marchandise || '',
+        variante: o.variante || '',
+        quantite: Number(o.quantite) || 1,
+        prix: Number(o.prix) || 0,
+        commentaire: o.commentaire || '',
+        confirmation: o.confirmation || 'Valider',
+        transporteur: o.transporteur || 'maberr',
+        statut: o.statut || 'En attente',
+        statutLabel: o.statutLabel || o.statut || 'En attente',
+        agent: resolvedAgent,
+        interditOuvrir: Boolean(o.interditOuvrir),
+        echange: Boolean(o.echange),
+        interditEssaie: Boolean(o.interditEssaie),
+        maberrSent: Boolean(o.maberrSent),
+        lastSync: o.lastSync ? o.lastSync.toISOString() : null,
+        trackingHistory: th,
+        importedFromSheet: Boolean(o.importedFromSheet),
+        createdAt: o.createdAt ? o.createdAt.toISOString() : new Date().toISOString()
+      };
+    });
 
     this.data.inventory = inventoryRows.map(i => ({
       id: i.id,
@@ -793,10 +809,14 @@ class SupabaseDatabase {
       quantite: lead.quantite || 1,
       prix: lead.prix || 0,
       commentaire: lead.commentaire,
+      agent: lead.agent && lead.agent !== 'Non assigné' ? lead.agent : '',
       confirmation: 'Valider',
       transporteur: lead.transporteur || this.data.settings.defaultTransporteur || 'maberr',
       statut: 'En attente',
-      statutLabel: 'En attente'
+      statutLabel: 'En attente',
+      trackingHistory: lead.agent && lead.agent !== 'Non assigné'
+        ? [{ status: 'AGENT_ASSIGNED', label: `Agent: ${lead.agent}`, agentOwner: lead.agent, date: new Date().toISOString() }]
+        : []
     });
 
     this.updateLead(leadId, {
