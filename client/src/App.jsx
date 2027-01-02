@@ -922,6 +922,7 @@ export function App() {
 
         {isAdmin && currentTab === 'meta_ads' && (
           <MetaAdsTab
+            leads={leads}
             orders={orders}
             inventory={inventory}
             settings={settings}

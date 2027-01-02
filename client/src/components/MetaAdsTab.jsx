@@ -24,7 +24,28 @@ import { DateFilterBar } from './DateFilterBar';
 import { filterByDate, getOrderCandidateDates } from '../utils/dateUtils';
 import * as api from '../api';
 
-export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavigateSettings, onShowToast }) {
+function toIsoDate(raw) {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (ymd) return `${ymd[1]}-${ymd[2]}-${ymd[3]}`;
+  const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function detectCampaignChannel(campaignName = '', resultType = '') {
+  const n = String(campaignName || '').toLowerCase();
+  const rt = String(resultType || '').toLowerCase();
+  if (/whatsap|whstp|whtsp|wsp|\bwa\b/.test(n) || rt.includes('message')) {
+    return 'whatsapp';
+  }
+  return 'web';
+}
+
+export function MetaAdsTab({ leads = [], orders = [], inventory = [], settings = {}, onNavigateSettings, onShowToast }) {
   const [activeSubTab, setActiveSubTab] = useState('products'); // 'products' | 'campaigns' | 'payments'
   const [dateFilter, setDateFilter] = useState('all');
   const [exactDate, setExactDate] = useState('');
@@ -137,7 +158,11 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
     return m;
   }, [inventory]);
 
-  // Date-filtered Orders, Meta Ads daily rows, and PAID payments
+  // Date-filtered Leads, Orders, Meta Ads daily rows, and PAID payments
+  const filteredLeads = useMemo(() => {
+    return filterByDate(leads, dateFilter, exactDate, customStart, customEnd, l => [l.date, l.createdAt]);
+  }, [leads, dateFilter, exactDate, customStart, customEnd]);
+
   const filteredOrders = useMemo(() => {
     return filterByDate(orders, dateFilter, exactDate, customStart, customEnd, getOrderCandidateDates);
   }, [orders, dateFilter, exactDate, customStart, customEnd]);
@@ -184,7 +209,7 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
       .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }, [filteredDailyRows]);
 
-  // Per-Campaign aggregated stats
+  // Per-Campaign aggregated stats + REAL Leads / Commandes / Livrées attribution from our system
   const campaignStats = useMemo(() => {
     const map = {};
     (metaData?.campaigns || []).forEach(c => {
@@ -201,9 +226,15 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
         impressions: 0,
         clicks: 0,
         results: 0,
-        resultType: c.resultType || ''
+        resultType: c.resultType || '',
+        minDate: '',
+        maxDate: '',
+        dailySpendByDate: {}
       };
     });
+
+    // Track total spend per (product, date) to split same-day same-product leads/orders proportionally (no double-count)
+    const prodDateSpend = {};
 
     filteredDailyRows.forEach(r => {
       if (!map[r.campaignId]) {
@@ -220,18 +251,82 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
           impressions: 0,
           clicks: 0,
           results: 0,
-          resultType: r.resultType || ''
+          resultType: r.resultType || '',
+          minDate: '',
+          maxDate: '',
+          dailySpendByDate: {}
         };
       }
       const c = map[r.campaignId];
-      c.spendMad += Number(r.spendMad) || 0;
+      const sp = Number(r.spendMad) || 0;
+      c.spendMad += sp;
       c.spendNative += Number(r.spendNative) || 0;
       c.impressions += Number(r.impressions) || 0;
       c.clicks += Number(r.clicks) || 0;
       c.results += Number(r.results) || 0;
       if (r.resultType && !c.resultType) c.resultType = r.resultType;
       if (r.produit) c.produit = r.produit;
+
+      const d = String(r.date || '');
+      if (d && sp > 0) {
+        if (!c.minDate || d < c.minDate) c.minDate = d;
+        if (!c.maxDate || d > c.maxDate) c.maxDate = d;
+        c.dailySpendByDate[d] = (c.dailySpendByDate[d] || 0) + sp;
+        const pKey = String(c.produit || '').trim().toLowerCase();
+        if (pKey && pKey !== 'non assigné') {
+          const pdKey = `${pKey}|${d}`;
+          prodDateSpend[pdKey] = (prodDateSpend[pdKey] || 0) + sp;
+        }
+      }
     });
+
+    // Helper: attribute leads & orders by product + date (or campaign active window)
+    const addDays = (iso, delta) => {
+      if (!iso) return '';
+      const dt = new Date(`${iso}T00:00:00Z`);
+      if (isNaN(dt.getTime())) return iso;
+      dt.setUTCDate(dt.getUTCDate() + delta);
+      return dt.toISOString().split('T')[0];
+    };
+
+    const getShareForProdDate = (camp, pKey, itemDate) => {
+      if (!itemDate || !pKey || pKey === 'non assigné') return 0;
+      // Exact day match with spend > 0
+      const campDaySpend = camp.dailySpendByDate[itemDate] || 0;
+      const totalDaySpend = prodDateSpend[`${pKey}|${itemDate}`] || 0;
+      if (campDaySpend > 0 && totalDaySpend > 0) {
+        return campDaySpend / totalDaySpend;
+      }
+      // Next-day attribution (WhatsApp lead/order confirmed 1 day after ad click)
+      const prevDay = addDays(itemDate, -1);
+      const prevCampSpend = camp.dailySpendByDate[prevDay] || 0;
+      const prevTotalSpend = prodDateSpend[`${pKey}|${prevDay}`] || 0;
+      if (totalDaySpend === 0 && prevCampSpend > 0 && prevTotalSpend > 0) {
+        return prevCampSpend / prevTotalSpend;
+      }
+      return 0;
+    };
+
+    // Pre-index filtered leads & orders with ISO date & normalized product
+    const indexedLeads = filteredLeads.map(l => ({
+      pKey: String(l.produit || '').trim().toLowerCase(),
+      isoDate: toIsoDate(l.date || l.createdAt),
+      source: String(l.source || '').toLowerCase()
+    })).filter(x => x.pKey && x.isoDate);
+
+    const indexedOrders = filteredOrders.map(o => {
+      const s = (o.statut || '').toUpperCase();
+      const lbl = (o.statutLabel || '').toLowerCase();
+      const isDelivered = s.includes('DELIVERED') || lbl.includes('livré');
+      const isReturned = !isDelivered && (s.includes('RETURN') || s.includes('RECU_PAR') || s.includes('CANCEL') || s.includes('REFUS') || lbl.includes('retour') || lbl.includes('refus') || lbl.includes('annul'));
+      return {
+        pKey: String(o.marchandise || '').trim().toLowerCase(),
+        isoDate: toIsoDate(o.date || o.createdAt),
+        isDelivered,
+        isReturned,
+        ca: isDelivered ? (Number(o.montantCOD || o.prix) || 0) : 0
+      };
+    }).filter(x => x.pKey && x.isoDate);
 
     return Object.values(map)
       .map(c => {
@@ -241,10 +336,73 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
         const cpc = c.clicks > 0 ? Math.round((spendMad / c.clicks) * 100) / 100 : 0;
         const cpm = c.impressions > 0 ? Math.round((spendMad / (c.impressions / 1000)) * 100) / 100 : 0;
         const cpl = c.results > 0 ? Math.round((spendMad / c.results) * 100) / 100 : 0;
-        return { ...c, spendMad, spendNative, ctr, cpc, cpm, cpl };
+        const channel = detectCampaignChannel(c.campaignName, c.resultType);
+
+        // Compute Real Leads, Real Commandes & Real Livrées for this campaign
+        const pKey = String(c.produit || '').trim().toLowerCase();
+        let realLeadsRaw = 0;
+        let realOrdersRaw = 0;
+        let realDeliveredRaw = 0;
+        let realReturnedRaw = 0;
+        let realCaRaw = 0;
+
+        if (spendMad > 0 && pKey && pKey !== 'non assigné') {
+          for (const l of indexedLeads) {
+            if (l.pKey !== pKey) continue;
+            const share = getShareForProdDate(c, pKey, l.isoDate);
+            if (share > 0) realLeadsRaw += share;
+          }
+          for (const o of indexedOrders) {
+            if (o.pKey !== pKey) continue;
+            const share = getShareForProdDate(c, pKey, o.isoDate);
+            if (share > 0) {
+              realOrdersRaw += share;
+              if (o.isDelivered) {
+                realDeliveredRaw += share;
+                realCaRaw += o.ca * share;
+              } else if (o.isReturned) {
+                realReturnedRaw += share;
+              }
+            }
+          }
+        }
+
+        const realLeads = Math.round(realLeadsRaw);
+        const realOrders = Math.round(realOrdersRaw);
+        const realDelivered = Math.round(realDeliveredRaw);
+        const realReturned = Math.round(realReturnedRaw);
+        const realCa = Math.round(realCaRaw);
+        const costPerRealLead = realLeads > 0 ? Math.round((spendMad / realLeads) * 100) / 100 : 0;
+        const costPerOrder = realOrders > 0 ? Math.round((spendMad / realOrders) * 100) / 100 : 0;
+        const cpaDelivered = realDelivered > 0 ? Math.round((spendMad / realDelivered) * 100) / 100 : 0;
+        const convRateFromMeta = c.results > 0 && realOrders > 0 ? Math.round((realOrders / c.results) * 1000) / 10 : 0;
+        const deliveryRate = (realDelivered + realReturned) > 0
+          ? Math.round((realDelivered / (realDelivered + realReturned)) * 100)
+          : 0;
+
+        return {
+          ...c,
+          channel,
+          spendMad,
+          spendNative,
+          ctr,
+          cpc,
+          cpm,
+          cpl,
+          realLeads,
+          realOrders,
+          realDelivered,
+          realReturned,
+          realCa,
+          costPerRealLead,
+          costPerOrder,
+          cpaDelivered,
+          convRateFromMeta,
+          deliveryRate
+        };
       })
       .sort((a, b) => b.spendMad - a.spendMad);
-  }, [metaData, filteredDailyRows]);
+  }, [metaData, filteredDailyRows, filteredLeads, filteredOrders]);
 
   const visibleCampaigns = useMemo(() => {
     return campaignStats.filter(c => {
@@ -278,6 +436,7 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
           impressions: 0,
           clicks: 0,
           results: 0,
+          realLeads: 0,
           totalOrders: 0,
           livrees: 0,
           retours: 0,
@@ -299,6 +458,13 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
       p.impressions += c.impressions;
       p.clicks += c.clicks;
       p.results += c.results;
+    });
+
+    filteredLeads.forEach(l => {
+      const prodName = l.produit || '';
+      if (!prodName.trim()) return;
+      const p = ensure(prodName);
+      p.realLeads += 1;
     });
 
     filteredOrders.forEach(o => {
@@ -356,7 +522,7 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
         };
       })
       .sort((a, b) => (b.adsSpendMad + b.chiffreAffaires) - (a.adsSpendMad + a.chiffreAffaires));
-  }, [campaignStats, filteredOrders, costMapLower, fraisLivre, fraisRetour]);
+  }, [campaignStats, filteredLeads, filteredOrders, costMapLower, fraisLivre, fraisRetour]);
 
   // Global KPIs
   const totals = useMemo(() => {
@@ -690,8 +856,9 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
                   <tr>
                     <th className="py-3 px-4">Produit</th>
                     <th className="py-3 px-3 text-right text-blue-700">📢 Pub Meta</th>
-                    <th className="py-3 px-3 text-right">Résultats / CPL</th>
-                    <th className="py-3 px-3 text-center">Livrées / Taux %</th>
+                    <th className="py-3 px-3 text-right">Meta Résultats</th>
+                    <th className="py-3 px-3 text-center text-indigo-700">📥 Leads / Cmd</th>
+                    <th className="py-3 px-3 text-center">✅ Livrées / Taux</th>
                     <th className="py-3 px-3 text-right">CPA Livré</th>
                     <th className="py-3 px-3 text-right">CA Livré</th>
                     <th className="py-3 px-3 text-right">ROAS</th>
@@ -702,7 +869,7 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
                 <tbody className="divide-y divide-slate-100 font-medium">
                   {productStats.length === 0 ? (
                     <tr>
-                      <td colSpan="9" className="py-10 text-center text-slate-400">
+                      <td colSpan="10" className="py-10 text-center text-slate-400">
                         {loading ? 'Chargement...' : 'Aucune donnée produit. Cliquez sur Sync 30j.'}
                       </td>
                     </tr>
@@ -724,6 +891,17 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
                         <td className="py-3.5 px-3 text-right whitespace-nowrap">
                           <div className="font-bold text-slate-800">{p.results > 0 ? p.results.toLocaleString() : '—'}</div>
                           <div className="text-[10px] text-purple-700 font-bold">{p.cpl > 0 ? `${p.cpl} DH/rés.` : ''}</div>
+                        </td>
+                        <td className="py-3.5 px-3 text-center whitespace-nowrap">
+                          <div className="flex items-center justify-center gap-1">
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold text-[11px]">{p.realLeads} leads</span>
+                            <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold text-[11px]">{p.totalOrders} cmd</span>
+                          </div>
+                          {p.totalOrders > 0 && p.adsSpendMad > 0 && (
+                            <div className="text-[10px] text-slate-500 font-bold mt-0.5">
+                              {Math.round(p.adsSpendMad / p.totalOrders)} DH / cmd
+                            </div>
+                          )}
                         </td>
                         <td className="py-3.5 px-3 text-center whitespace-nowrap">
                           <div className="flex items-center justify-center gap-1">
@@ -845,15 +1023,15 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 uppercase tracking-wider text-[10px]">
                 <tr>
-                  <th className="py-3 px-4">Campagne</th>
+                  <th className="py-3 px-4">Campagne & Canal</th>
                   <th className="py-3 px-3">Statut</th>
                   <th className="py-3 px-3">🔗 Produit</th>
                   <th className="py-3 px-3 text-right">Dépense</th>
-                  <th className="py-3 px-3 text-right">Impressions / CPM</th>
-                  <th className="py-3 px-3 text-right">Clics / CTR</th>
-                  <th className="py-3 px-3 text-right">CPC</th>
-                  <th className="py-3 px-3 text-right">Résultats</th>
-                  <th className="py-3 px-3 text-right">CPL</th>
+                  <th className="py-3 px-3 text-right">Meta (Msgs/Rés.)</th>
+                  <th className="py-3 px-3 text-center text-indigo-700 bg-indigo-50/50">📥 Leads Réels</th>
+                  <th className="py-3 px-3 text-center text-blue-700 bg-blue-50/50">📦 Commandes</th>
+                  <th className="py-3 px-3 text-center text-emerald-700 bg-emerald-50/50">✅ Livrées & CPA</th>
+                  <th className="py-3 px-3 text-right">CTR / CPC</th>
                   <th className="py-3 px-4 text-center">Perf</th>
                 </tr>
               </thead>
@@ -867,17 +1045,37 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
                 ) : (
                   visibleCampaigns.map(c => {
                     let perfBadge = null;
-                    if (c.spendMad > 0 && c.results > 0) {
-                      if (c.cpl <= 3) perfBadge = { label: '🔥 Top', cls: 'bg-emerald-100 text-emerald-800' };
-                      else if (c.cpl <= 25) perfBadge = { label: '✅ Bon', cls: 'bg-blue-100 text-blue-800' };
-                      else perfBadge = { label: '⚠️ Cher', cls: 'bg-rose-100 text-rose-800' };
+                    if (c.spendMad > 0) {
+                      if (c.cpaDelivered > 0) {
+                        if (c.cpaDelivered <= 65) perfBadge = { label: '🔥 Top CPA', cls: 'bg-emerald-100 text-emerald-800' };
+                        else if (c.cpaDelivered <= 115) perfBadge = { label: '✅ Rentable', cls: 'bg-blue-100 text-blue-800' };
+                        else perfBadge = { label: '⚠️ CPA élevé', cls: 'bg-rose-100 text-rose-800' };
+                      } else if (c.results > 0) {
+                        if (c.cpl <= 3) perfBadge = { label: '🔥 Top', cls: 'bg-emerald-100 text-emerald-800' };
+                        else if (c.cpl <= 25) perfBadge = { label: '✅ Bon', cls: 'bg-blue-100 text-blue-800' };
+                        else perfBadge = { label: '⚠️ Cher', cls: 'bg-rose-100 text-rose-800' };
+                      }
                     }
                     return (
                       <tr key={c.campaignId} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-3 px-4 max-w-[260px]">
-                          <div className="font-bold text-slate-900 leading-snug">{c.campaignName}</div>
-                          <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                            {c.accountName} {c.dailyBudgetMad > 0 ? `• Budget ${c.dailyBudgetMad} DH/j` : ''}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                              c.channel === 'whatsapp'
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                : 'bg-blue-100 text-blue-800 border border-blue-200'
+                            }`}>
+                              {c.channel === 'whatsapp' ? '💬 WhatsApp' : '🌐 Site/Pixel'}
+                            </span>
+                            {c.minDate && (
+                              <span className="text-[9px] text-slate-400 font-mono">
+                                {c.minDate.slice(5)}→{c.maxDate.slice(5)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-bold text-slate-900 leading-snug mt-0.5">{c.campaignName}</div>
+                          <div className="text-[10px] text-slate-400 font-mono">
+                            {c.accountName} {c.dailyBudgetMad > 0 ? `• ${c.dailyBudgetMad} DH/j` : ''}
                           </div>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">
@@ -918,28 +1116,61 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
                           )}
                         </td>
                         <td className="py-3 px-3 text-right whitespace-nowrap">
-                          <div className="text-slate-700 font-semibold">{c.impressions > 0 ? c.impressions.toLocaleString() : '—'}</div>
-                          {c.cpm > 0 && <div className="text-[10px] text-slate-400">CPM {c.cpm} DH</div>}
-                        </td>
-                        <td className="py-3 px-3 text-right whitespace-nowrap">
-                          <div className="font-bold text-slate-800">{c.clicks > 0 ? c.clicks.toLocaleString() : '—'}</div>
-                          {c.ctr > 0 && <div className="text-[10px] text-indigo-600 font-bold">{c.ctr}% CTR</div>}
-                        </td>
-                        <td className="py-3 px-3 text-right text-slate-600 whitespace-nowrap">
-                          {c.cpc > 0 ? `${c.cpc} DH` : '—'}
-                        </td>
-                        <td className="py-3 px-3 text-right whitespace-nowrap">
                           {c.results > 0 ? (
                             <div>
-                              <div className="font-black text-slate-900">{c.results.toLocaleString()}</div>
-                              <div className="text-[10px] text-slate-400">{c.resultType}</div>
+                              <div className="font-black text-slate-900">{c.results.toLocaleString()} <span className="text-[10px] font-normal text-slate-500">{c.resultType}</span></div>
+                              <div className="text-[10px] text-purple-700 font-bold">{c.cpl} DH / {c.channel === 'whatsapp' ? 'msg' : 'rés.'}</div>
                             </div>
                           ) : '—'}
                         </td>
+                        {/* REAL LEADS FROM OUR SYSTEM */}
+                        <td className="py-3 px-3 text-center whitespace-nowrap bg-indigo-50/30">
+                          {c.realLeads > 0 ? (
+                            <div>
+                              <div className="font-black text-indigo-800 text-sm">{c.realLeads}</div>
+                              <div className="text-[10px] text-indigo-600 font-bold">{c.costPerRealLead} DH/lead</div>
+                            </div>
+                          ) : (
+                            <span className="text-slate-300 font-bold">0</span>
+                          )}
+                        </td>
+                        {/* REAL ORDERS CREATED */}
+                        <td className="py-3 px-3 text-center whitespace-nowrap bg-blue-50/30">
+                          {c.realOrders > 0 ? (
+                            <div>
+                              <div className="font-black text-blue-800 text-sm">{c.realOrders}</div>
+                              <div className="text-[10px] text-blue-600 font-bold">
+                                {c.costPerOrder} DH/cmd
+                                {c.convRateFromMeta > 0 ? ` • ${c.convRateFromMeta}%` : ''}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-slate-300 font-bold">0</span>
+                          )}
+                        </td>
+                        {/* REAL DELIVERED & CPA LIVRÉ */}
+                        <td className="py-3 px-3 text-center whitespace-nowrap bg-emerald-50/30">
+                          {c.realDelivered > 0 ? (
+                            <div>
+                              <div className="font-black text-emerald-700 text-sm">
+                                {c.realDelivered} liv.
+                                {c.deliveryRate > 0 && (
+                                  <span className="text-[10px] ml-1 text-emerald-600">({c.deliveryRate}%)</span>
+                                )}
+                              </div>
+                              <div className={`text-[10px] font-black ${
+                                c.cpaDelivered <= 65 ? 'text-emerald-700' : c.cpaDelivered <= 115 ? 'text-amber-700' : 'text-rose-700'
+                              }`}>
+                                CPA: {c.cpaDelivered} DH
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-slate-300 font-bold">0</span>
+                          )}
+                        </td>
                         <td className="py-3 px-3 text-right whitespace-nowrap">
-                          {c.cpl > 0 ? (
-                            <span className="font-black text-purple-700">{c.cpl} DH</span>
-                          ) : '—'}
+                          <div className="font-bold text-indigo-600">{c.ctr > 0 ? `${c.ctr}%` : '—'}</div>
+                          {c.cpc > 0 && <div className="text-[10px] text-slate-400">CPC {c.cpc} DH</div>}
                         </td>
                         <td className="py-3 px-4 text-center whitespace-nowrap">
                           {perfBadge ? (
