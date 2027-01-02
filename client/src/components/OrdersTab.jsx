@@ -249,94 +249,79 @@ export function OrdersTab({
   return (
     <div className="space-y-5 animate-in fade-in duration-300">
       {/* COD Metrics Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:border-slate-300 transition-all">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-            <span>Total Expéditions</span>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <div className="card-premium p-3.5">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Expéditions</span>
             <Truck className="w-4 h-4 text-slate-400" />
           </div>
-          <p className="text-2xl font-black text-slate-900 mt-1">{orderMetrics.total}</p>
-          <span className="text-[10px] text-slate-400 font-medium">colis dans la sélection</span>
+          <p className="kpi-number mt-1">{orderMetrics.total}</p>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:border-emerald-200 transition-all">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-            <span>Colis Livrés</span>
+        <div className="card-premium p-3.5">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Livrés</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="flex items-baseline gap-2 mt-1">
-            <span className="text-2xl font-black text-emerald-600">{orderMetrics.delivered}</span>
-            <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-              {orderMetrics.deliveryRate}%
-            </span>
+            <span className="kpi-number">{orderMetrics.delivered}</span>
+            <span className="text-xs font-bold text-emerald-500 tabular-nums">{orderMetrics.deliveryRate}%</span>
           </div>
-          <span className="text-[10px] text-emerald-600/70 font-medium">taux de livraison réussi</span>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:border-blue-200 transition-all">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-            <span>En Cours / Transit</span>
+        <div className="card-premium p-3.5">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>En transit</span>
             <Clock className="w-4 h-4 text-blue-500" />
           </div>
-          <p className="text-2xl font-black text-blue-600 mt-1">{orderMetrics.transit}</p>
-          <span className="text-[10px] text-blue-600/70 font-medium">entre les mains du livreur</span>
+          <p className="kpi-number mt-1">{orderMetrics.transit}</p>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:border-amber-200 transition-all">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-            <span>À Expédier</span>
+        <div className="card-premium p-3.5">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>À expédier</span>
             <Send className="w-4 h-4 text-amber-500" />
           </div>
-          <p className="text-2xl font-black text-amber-600 mt-1">{orderMetrics.waiting}</p>
-          <span className="text-[10px] text-amber-600/70 font-medium">en attente de départ</span>
+          <p className="kpi-number mt-1">{orderMetrics.waiting}</p>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs col-span-2 sm:col-span-1 hover:border-rose-200 transition-all">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-            <span>Montant Encaissé</span>
-            <DollarSign className="w-4 h-4 text-rose-500" />
+        <div className="card-premium p-3.5 col-span-2 sm:col-span-1">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Encaissé</span>
+            <DollarSign className="w-4 h-4 accent-text" />
           </div>
-          <p className="text-2xl font-black text-slate-900 mt-1">
+          <p className="kpi-number mt-1">
             {orderMetrics.totalRevenue.toLocaleString()}{' '}
             <span className="text-xs font-normal text-slate-500">DH</span>
           </p>
-          <span className="text-[10px] text-slate-400 font-medium">chiffre d'affaires livré</span>
         </div>
       </div>
 
-      {/* Header & Bulk Actions */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
-        <div>
-          <h2 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-            Gestion des Expéditions & Livraisons
-            <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-rose-100 text-rose-800">
-              {filteredOrders.length} commande{filteredOrders.length > 1 ? 's' : ''}
-            </span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Suivi temps réel des colis (Maberr & Forcelog), synchronisation et gestion des bordereaux.
-          </p>
-        </div>
+      {/* Compact Action Bar */}
+      <div className="flex flex-wrap justify-between items-center gap-3">
+        <span className="text-xs font-semibold text-slate-500 tabular-nums">
+          {filteredOrders.length} commande{filteredOrders.length > 1 ? 's' : ''}
+        </span>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Export CSV */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Export */}
           <button
             onClick={() => exportOrdersToCSV(filteredOrders)}
-            title="Exporter la liste filtrée en fichier CSV / Excel"
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
+            title="Exporter en Excel"
+            className="btn-secondary"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
+            <span>Export</span>
           </button>
 
-          {/* Bulk send to Maberr */}
+          {/* Bulk send */}
           <button
             onClick={onBulkSendMaberr}
             disabled={sendingMaberr || unsentCount === 0}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 disabled:opacity-50 text-white font-bold text-xs shadow-md shadow-rose-600/20 transition-all cursor-pointer"
+            className="btn-primary disabled:opacity-50"
           >
             <Send className="w-3.5 h-3.5" />
-            <span>Envoyer validées ({unsentCount})</span>
+            <span>Envoyer ({unsentCount})</span>
           </button>
 
           {/* Create Maberr Delivery Note */}

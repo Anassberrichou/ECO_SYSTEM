@@ -371,146 +371,132 @@ export function LeadsTab({
     <div className="space-y-5 animate-in fade-in duration-300">
       {/* ♻️ SMART RELANCE ALERT BANNER */}
       {smartRelanceCount > 0 && (
-        <div className="bg-gradient-to-r from-teal-600 via-emerald-600 to-teal-700 text-white p-4 rounded-2xl shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <RotateCcw className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <div className="font-black text-sm flex items-center gap-2 flex-wrap">
-                <span>♻️ Smart Relance : {smartRelanceCount} lead(s) récupérables depuis l'agence !</span>
-                <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-black">
+        <div className="card-premium border-l-4 border-l-emerald-500 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <RotateCcw className="w-4 h-4 text-emerald-500 shrink-0" />
+            <div className="min-w-0">
+              <div className="font-bold text-xs sm:text-sm text-slate-900 flex items-center gap-2 flex-wrap">
+                <span>Smart Relance : {smartRelanceCount} lead(s) récupérables</span>
+                <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">
                   {eligibleAgencyParcels.length} colis en agence
                 </span>
               </div>
-              <p className="text-xs text-emerald-100 mt-0.5">
-                Même ville + même produit & variante déjà chez Maberr/Forcelog — relancez en 1 clic sans frais de retour ni double déduction de stock !
+              <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                Même ville + produit/variante déjà en agence — réassignez en 1 clic sans frais de retour.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setFilterStatus(filterStatus === 'SMART_RELANCE' ? 'ALL' : 'SMART_RELANCE')}
-            className={`px-4 py-2 rounded-xl text-xs font-black cursor-pointer shrink-0 transition-all ${
-              filterStatus === 'SMART_RELANCE'
-                ? 'bg-slate-900 text-white'
-                : 'bg-white text-teal-800 hover:bg-emerald-50 shadow-xs'
-            }`}
+            className={filterStatus === 'SMART_RELANCE' ? 'btn-secondary shrink-0' : 'btn-primary shrink-0'}
           >
-            {filterStatus === 'SMART_RELANCE' ? '✕ Voir tous les leads' : `♻️ Filtrer (${smartRelanceCount})`}
+            {filterStatus === 'SMART_RELANCE' ? 'Voir tous les leads' : `Filtrer (${smartRelanceCount})`}
           </button>
         </div>
       )}
 
-      {/* Top Clickable Status KPI Ribbon for Agents & Confirmation */}
+      {/* Top Clickable Status KPI Ribbon */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <button
           type="button"
           onClick={() => setFilterStatus('ALL')}
-          className={`text-left bg-white p-4 rounded-2xl border shadow-xs transition-all cursor-pointer ${
-            filterStatus === 'ALL' ? 'border-slate-900 ring-2 ring-slate-900/10' : 'border-slate-200/80 hover:border-slate-300'
+          className={`text-left card-premium p-3.5 transition-all cursor-pointer ${
+            filterStatus === 'ALL' ? 'ring-2 ring-slate-400/50' : ''
           }`}
         >
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
-            <span>Total À Traiter</span>
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>À traiter</span>
             <Users className="w-4 h-4 text-slate-400" />
           </div>
-          <p className="text-2xl font-black text-slate-900 mt-1">{leadStats.total}</p>
-          <span className="text-[10px] text-slate-400 font-semibold">
-            {leadStats.totalPotentialValue.toLocaleString()} DH potentiel
+          <p className="kpi-number mt-1">{leadStats.total}</p>
+          <span className="text-[11px] text-slate-500 tabular-nums">
+            {leadStats.totalPotentialValue.toLocaleString()} DH
           </span>
         </button>
 
         <button
           type="button"
           onClick={() => setFilterStatus(filterStatus === 'RESERVE' ? 'ALL' : 'RESERVE')}
-          className={`text-left bg-white p-4 rounded-2xl border shadow-xs transition-all cursor-pointer ${
-            filterStatus === 'RESERVE' ? 'border-blue-600 ring-2 ring-blue-500/20 bg-blue-50/30' : 'border-blue-200/70 hover:border-blue-300'
+          className={`text-left card-premium p-3.5 transition-all cursor-pointer ${
+            filterStatus === 'RESERVE' ? 'ring-2 ring-blue-500/40' : ''
           }`}
         >
-          <div className="flex items-center justify-between text-xs font-bold text-blue-700">
-            <span>📌 En Réserve</span>
-            <CheckCircle2 className="w-4 h-4 text-blue-600" />
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Réserve</span>
+            <CheckCircle2 className="w-4 h-4 text-blue-500" />
           </div>
-          <p className="text-2xl font-black text-blue-700 mt-1">{leadStats.reserve}</p>
-          <span className="text-[10px] text-blue-600/80 font-semibold">bloque le stock dispo</span>
+          <p className="kpi-number mt-1">{leadStats.reserve}</p>
+          <span className="text-[11px] text-slate-500">stock réservé</span>
         </button>
 
         <button
           type="button"
           onClick={() => setFilterStatus(filterStatus === 'NO_ANSWER' ? 'ALL' : 'NO_ANSWER')}
-          className={`text-left bg-white p-4 rounded-2xl border shadow-xs transition-all cursor-pointer ${
-            filterStatus === 'NO_ANSWER' ? 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-50/30' : 'border-amber-200/70 hover:border-amber-300'
+          className={`text-left card-premium p-3.5 transition-all cursor-pointer ${
+            filterStatus === 'NO_ANSWER' ? 'ring-2 ring-amber-500/40' : ''
           }`}
         >
-          <div className="flex items-center justify-between text-xs font-bold text-amber-700">
-            <span>📵 Pas de Réponse</span>
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Pas de réponse</span>
             <AlertCircle className="w-4 h-4 text-amber-500" />
           </div>
-          <p className="text-2xl font-black text-amber-600 mt-1">{leadStats.noAnswer}</p>
-          <span className="text-[10px] text-amber-700/80 font-bold">
-            1x: {leadStats.noAnswer1} • 2x: {leadStats.noAnswer2} • 3x: {leadStats.noAnswer3}
+          <p className="kpi-number mt-1">{leadStats.noAnswer}</p>
+          <span className="text-[11px] text-slate-500 tabular-nums">
+            1x:{leadStats.noAnswer1} • 2x:{leadStats.noAnswer2} • 3x:{leadStats.noAnswer3}
           </span>
         </button>
 
         <button
           type="button"
           onClick={() => setFilterStatus(filterStatus === 'ATTENTE' ? 'ALL' : 'ATTENTE')}
-          className={`text-left bg-white p-4 rounded-2xl border shadow-xs transition-all cursor-pointer ${
-            filterStatus === 'ATTENTE' ? 'border-purple-600 ring-2 ring-purple-500/20 bg-purple-50/30' : 'border-purple-200/70 hover:border-purple-300'
+          className={`text-left card-premium p-3.5 transition-all cursor-pointer ${
+            filterStatus === 'ATTENTE' ? 'ring-2 ring-indigo-500/40' : ''
           }`}
         >
-          <div className="flex items-center justify-between text-xs font-bold text-purple-700">
-            <span>⏳ Att. / Nouveau</span>
-            <Clock className="w-4 h-4 text-purple-500" />
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>En attente</span>
+            <Clock className="w-4 h-4 text-indigo-400" />
           </div>
-          <p className="text-2xl font-black text-purple-700 mt-1">{leadStats.attente}</p>
-          <span className="text-[10px] text-purple-600/80 font-semibold">à appeler en priorité</span>
+          <p className="kpi-number mt-1">{leadStats.attente}</p>
+          <span className="text-[11px] text-slate-500">prioritaires</span>
         </button>
 
         <button
           type="button"
           onClick={() => setFilterStatus(filterStatus === 'ANNULER' ? 'ALL' : 'ANNULER')}
-          className={`text-left bg-white p-4 rounded-2xl border shadow-xs col-span-2 sm:col-span-1 transition-all cursor-pointer ${
-            filterStatus === 'ANNULER' ? 'border-rose-500 ring-2 ring-rose-500/20 bg-rose-50/30' : 'border-rose-200/70 hover:border-rose-300'
+          className={`text-left card-premium p-3.5 col-span-2 sm:col-span-1 transition-all cursor-pointer ${
+            filterStatus === 'ANNULER' ? 'ring-2 ring-rose-500/40' : ''
           }`}
         >
-          <div className="flex items-center justify-between text-xs font-bold text-rose-600">
-            <span>❌ Annulés</span>
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+            <span>Annulés</span>
             <XCircle className="w-4 h-4 text-rose-500" />
           </div>
-          <p className="text-2xl font-black text-rose-600 mt-1">{leadStats.canceled}</p>
-          <span className="text-[10px] text-rose-500/80 font-semibold">leads annulés</span>
+          <p className="kpi-number mt-1">{leadStats.canceled}</p>
+          <span className="text-[11px] text-slate-500">leads annulés</span>
         </button>
       </div>
 
-      {/* Top Header & Actions */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
-        <div>
-          <h2 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-            Centre de Confirmation des Leads
-            <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-purple-100 text-purple-800">
-              {filteredLeads.length} lead{filteredLeads.length > 1 ? 's' : ''}
-            </span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Confirmez vos commandes, envoyez des relances WhatsApp en Darija et convertissez en 1 clic vers Maberr.
-          </p>
-        </div>
+      {/* Compact Action Bar */}
+      <div className="flex flex-wrap justify-between items-center gap-3">
+        <span className="text-xs font-semibold text-slate-500 tabular-nums">
+          {filteredLeads.length} lead{filteredLeads.length > 1 ? 's' : ''} affiché{filteredLeads.length > 1 ? 's' : ''}
+        </span>
 
         <div className="flex items-center gap-2">
           <button
             onClick={exportLeadsToCSV}
-            title="Exporter les leads en CSV"
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
+            title="Exporter en Excel"
+            className="btn-secondary"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
+            <span>Export</span>
           </button>
 
           <button
             onClick={onOpenNewLeadModal}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold text-xs shadow-md shadow-purple-600/20 transition-all cursor-pointer"
+            className="btn-primary"
           >
             <UserPlus className="w-3.5 h-3.5" />
             <span>Nouveau Lead</span>

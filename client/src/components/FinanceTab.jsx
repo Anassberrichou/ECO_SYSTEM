@@ -434,106 +434,75 @@ export function FinanceTab({ orders = [], inventory = [], stats, settings = {}, 
   }, [delivered, returned, costMap, fraisLivre, fraisRetour, filteredMetaDaily]);
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
-        <div>
-          <h2 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-            <TrendingUp className="w-5 h-5 text-emerald-600" />
-            Gestion Financière & Bilan VIPER (Google Sheet Synced)
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Suivi complet des Revenus (ASICS, AIR...), Dépenses (SL3A Stock, Ads, Équipe...) et Bénéfice Net Réel
-          </p>
+    <div className="space-y-5">
+      {/* Compact Actions & Date Filter */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex-1 min-w-0">
+          <DateFilterBar
+            dateFilter={dateFilter}
+            setDateFilter={setDateFilter}
+            exactDate={exactDate}
+            setExactDate={setExactDate}
+            customStart={customStart}
+            setCustomStart={setCustomStart}
+            customEnd={customEnd}
+            setCustomEnd={setCustomEnd}
+            activeCount={filteredExpenses.length}
+            label="Période :"
+          />
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={() => setIsExpenseModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
+            className="btn-primary"
           >
-            <Plus className="w-4 h-4" />
-            <span>➕ Transaction (Revenu/Dépense)</span>
+            <Plus className="w-3.5 h-3.5" />
+            <span>Transaction</span>
           </button>
 
           <button
             onClick={() => exportFinanceToCSV(productFinance)}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-md transition-all cursor-pointer"
+            className="btn-secondary"
           >
-            <Download className="w-4 h-4" />
-            <span>Export CSV</span>
+            <Download className="w-3.5 h-3.5" />
+            <span>Export</span>
           </button>
         </div>
       </div>
 
-      {/* Date Filter Bar */}
-      <DateFilterBar
-        dateFilter={dateFilter}
-        setDateFilter={setDateFilter}
-        exactDate={exactDate}
-        setExactDate={setExactDate}
-        customStart={customStart}
-        setCustomStart={setCustomStart}
-        customEnd={customEnd}
-        setCustomEnd={setCustomEnd}
-        activeCount={filteredExpenses.length}
-        label="Filtrer la comptabilité par date :"
-      />
-
-      {/* VIPER Sheet Bilan Cards Grid */}
+      {/* Clean 3-Card Financial Bilan */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Total Income Card */}
-        <div className="bg-gradient-to-br from-emerald-900 via-emerald-800 to-slate-900 text-white p-5 rounded-2xl shadow-md space-y-2 border border-emerald-700/50">
-          <div className="flex justify-between items-center">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
-              <ArrowUpRight className="w-4 h-4 text-emerald-400" />
-              Total Revenus Enregistrés
-            </span>
-            <span className="text-xs bg-emerald-950/80 px-2 py-0.5 rounded-full text-emerald-300 font-bold border border-emerald-700">
-              Sheet VIPER
-            </span>
+        <div className="card-premium p-4 space-y-1.5">
+          <div className="flex justify-between items-center text-xs font-medium text-slate-500">
+            <span>Revenus enregistrés</span>
+            <ArrowUpRight className="w-4 h-4 text-emerald-500" />
           </div>
-          <div className="text-3xl font-black text-white">{sheetIncome.toLocaleString()} DH</div>
-          <p className="text-[11px] text-emerald-200/80">
-            ASICS, AIR, XGUIN & Crédits encaissés
+          <div className="kpi-number text-emerald-500">{sheetIncome.toLocaleString()} DH</div>
+          <p className="text-[11px] text-slate-500">Ventes & crédits encaissés</p>
+        </div>
+
+        <div className="card-premium p-4 space-y-1.5">
+          <div className="flex justify-between items-center text-xs font-medium text-slate-500">
+            <span>Dépenses enregistrées</span>
+            <ArrowDownRight className="w-4 h-4 text-rose-500" />
+          </div>
+          <div className="kpi-number text-rose-500">{sheetExpense.toLocaleString()} DH</div>
+          <p className="text-[11px] text-slate-500 tabular-nums">
+            Stock {supplierSpend.toLocaleString()} DH • Ads {adsSpend.toLocaleString()} DH
           </p>
         </div>
 
-        {/* Total Expense Card */}
-        <div className="bg-gradient-to-br from-rose-900 via-rose-800 to-slate-900 text-white p-5 rounded-2xl shadow-md space-y-2 border border-rose-700/50">
-          <div className="flex justify-between items-center">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
-              <ArrowDownRight className="w-4 h-4 text-rose-400" />
-              Total Dépenses Enregistrées
-            </span>
-            <span className="text-xs bg-rose-950/80 px-2 py-0.5 rounded-full text-rose-300 font-bold border border-rose-700">
-              SL3A + Ads + Team
-            </span>
+        <div className="card-featured p-4 space-y-1.5">
+          <div className="flex justify-between items-center text-xs font-medium text-white/70">
+            <span>Solde net trésorerie</span>
+            <Wallet className="w-4 h-4 accent-text" />
           </div>
-          <div className="text-3xl font-black text-white">{sheetExpense.toLocaleString()} DH</div>
-          <p className="text-[11px] text-rose-200/80">
-            Achat Stock ({supplierSpend.toLocaleString()} DH) + Ads ({adsSpend.toLocaleString()} DH)
-          </p>
-        </div>
-
-        {/* Net Profit Cash Balance Card */}
-        <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white p-5 rounded-2xl shadow-md space-y-2 border border-slate-700">
-          <div className="flex justify-between items-center">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-              <Wallet className="w-4 h-4 text-amber-400" />
-              Solde Net Trésorerie
-            </span>
-            <span className={`text-xs px-2 py-0.5 rounded-full font-bold border ${
-              sheetNetBalance >= 0 ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-rose-950 text-rose-400 border-rose-800'
-            }`}>
-              {sheetNetBalance >= 0 ? '+ Bénéficiaire' : '- Déficitaire'}
-            </span>
-          </div>
-          <div className={`text-3xl font-black ${sheetNetBalance >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+          <div className={`text-2xl font-bold tabular-nums ${sheetNetBalance >= 0 ? 'accent-text' : 'text-rose-400'}`}>
             {sheetNetBalance >= 0 ? '+' : ''}{sheetNetBalance.toLocaleString()} DH
           </div>
-          <p className="text-[11px] text-slate-400">
-            Cashflow réel disponible en trésorerie
+          <p className="text-[11px] text-white/60">
+            {sheetNetBalance >= 0 ? 'Trésorerie bénéficiaire' : 'Trésorerie déficitaire'}
           </p>
         </div>
       </div>

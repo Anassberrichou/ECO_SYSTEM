@@ -607,44 +607,40 @@ export function MetaAdsTab({ leads = [], orders = [], inventory = [], settings =
         </div>
       )}
 
-      {/* Header */}
-      <div className="bg-white p-5 rounded-2xl border border-blue-200/80 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      {/* Compact Control Header */}
+      <div className="card-premium p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-              <Megaphone className="w-6 h-6 text-blue-600" />
-              Meta Ads
-            </h2>
             {metaConfigured ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
-                <CheckCircle2 className="w-3.5 h-3.5" /> API Connectée
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <CheckCircle2 className="w-3.5 h-3.5" /> API connectée
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-100 text-amber-800 border border-amber-200">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
                 <AlertCircle className="w-3.5 h-3.5" /> Non configuré
               </span>
             )}
             {tokenInfo && tokenInfo.configured && (
-              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold border ${
                 tokenInfo.status === 'OK'
-                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                  ? 'bg-slate-50 text-slate-700 border-slate-200'
                   : tokenInfo.status === 'WARNING'
-                  ? 'bg-amber-100 text-amber-800 border-amber-300'
-                  : 'bg-rose-100 text-rose-800 border-rose-300'
+                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                  : 'bg-rose-50 text-rose-700 border-rose-200'
               }`}>
                 <Clock className="w-3 h-3" />
                 {tokenInfo.isNeverExpiring
                   ? 'Token permanent'
                   : tokenInfo.status === 'EXPIRED'
                   ? 'Token expiré'
-                  : `Token valide : ${tokenInfo.daysRemaining}j (${tokenExpFr})`}
+                  : `Valide ${tokenInfo.daysRemaining}j (${tokenExpFr})`}
               </span>
             )}
           </div>
           <p className="text-xs text-slate-500 mt-1">
             {metaData?.accounts?.length > 0
-              ? `Compte : ${metaData.accounts.map(a => `${a.name} (${a.currency})`).join(', ')} • Dernière sync : ${metaData.syncedAt ? new Date(metaData.syncedAt).toLocaleString('fr-FR') : '—'}`
-              : 'Connectez votre compte dans Paramètres → 📣 Meta Ads API.'}
+              ? `${metaData.accounts.map(a => `${a.name} (${a.currency})`).join(', ')} • Sync : ${metaData.syncedAt ? new Date(metaData.syncedAt).toLocaleString('fr-FR') : '—'}`
+              : 'Configurez votre compte dans Paramètres → Meta Ads.'}
           </p>
         </div>
 
@@ -653,16 +649,16 @@ export function MetaAdsTab({ leads = [], orders = [], inventory = [], settings =
             type="button"
             onClick={() => handleSync(7)}
             disabled={syncingDays !== null}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold cursor-pointer transition-colors disabled:opacity-50"
+            className="btn-secondary disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncingDays === 7 ? 'animate-spin' : ''}`} />
-            <span>Sync 7j</span>
+            <span>7j</span>
           </button>
           <button
             type="button"
             onClick={() => handleSync(30)}
             disabled={syncingDays !== null}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer shadow-sm shadow-blue-600/20 transition-colors disabled:opacity-50"
+            className="btn-primary disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncingDays === 30 ? 'animate-spin' : ''}`} />
             <span>{syncingDays === 30 ? 'Sync...' : 'Sync 30j'}</span>
@@ -671,7 +667,7 @@ export function MetaAdsTab({ leads = [], orders = [], inventory = [], settings =
             type="button"
             onClick={() => handleSync(90)}
             disabled={syncingDays !== null}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition-colors disabled:opacity-50"
+            className="btn-secondary disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncingDays === 90 ? 'animate-spin' : ''}`} />
             <span>90j</span>
@@ -680,10 +676,10 @@ export function MetaAdsTab({ leads = [], orders = [], inventory = [], settings =
             <button
               type="button"
               onClick={onNavigateSettings}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer transition-colors"
+              className="btn-secondary"
             >
               <Settings className="w-3.5 h-3.5" />
-              <span>Config API</span>
+              <span>Config</span>
             </button>
           )}
         </div>
