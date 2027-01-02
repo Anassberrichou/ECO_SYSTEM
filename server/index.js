@@ -680,6 +680,19 @@ app.put('/api/orders/:id', async (req, res) => {
         });
       }
       db.deleteOrder(id);
+      versionHistoryService.recordRevision(db, {
+        actor: getActorName(req),
+        entity: 'order',
+        action: 'ORDER_TO_LEAD',
+        entityId: id,
+        summary: `Commande ${oldOrder.codeSuivi || id} (${oldOrder.destinataire || ''}) remise en Réserve dans Leads`,
+        before: { ...oldOrder },
+        after: {
+          movedToLeadId: lead?.id || null,
+          wasExistingLead: Boolean(linkedLead),
+          confirmation: 'Réserve'
+        }
+      });
       db.logAction('ORDER_TO_LEAD', `Commande ${oldOrder.codeSuivi || id} remise en Réserve dans Leads`);
       return res.json({ success: true, movedToLeads: true, lead });
     }
@@ -2807,9 +2820,22 @@ app.post('/api/versions/restore/:id', requireAdmin, (req, res) => {
         restoredMsg = `Stock restauré à l'état d'avant : ${rev.before.produit} (${rev.before.variante || ''})`;
       }
     } else if (rev.entity === 'order') {
-      if (rev.action === 'DELETE' && rev.before) {
-        db.addOrder(rev.before);
-        restoredMsg = `Commande restaurée : ${rev.before.codeSuivi || rev.entityId}`;
+      if ((rev.action === 'DELETE' || rev.action === 'ORDER_TO_LEAD') && rev.before) {
+        const restoredOrder = db.addOrder(rev.before);
+        // If it had been moved to Leads (Réserve), clean up or re-link that lead
+        const movedLeadId = rev.after?.movedToLeadId;
+        if (movedLeadId) {
+          if (rev.after?.wasExistingLead) {
+            db.updateLead(movedLeadId, {
+              confirmation: 'Valider',
+              convertedOrderId: restoredOrder.id,
+              orderCode: restoredOrder.codeSuivi || null
+            });
+          } else {
+            db.deleteLead(movedLeadId);
+          }
+        }
+        restoredMsg = `Commande ${rev.before.codeSuivi || rev.entityId} restaurée dans Commandes !`;
       } else if (rev.action === 'UPDATE' && rev.before) {
         const current = db.getOrderById(rev.entityId);
         if (current) {
