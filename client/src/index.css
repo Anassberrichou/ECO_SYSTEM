@@ -1,56 +1,90 @@
 @import "tailwindcss";
 
 /* ═══════════════════════════════════════════════════════════
-   ECO_SYSTEM PRO — Premium Design System
-   Professional E-Commerce COD Maroc
+   ECO_SYSTEM PRO — 3-Theme Adaptive Design System
+   1. eco-mint       (Light Soft Forest & Emerald)
+   2. obsidian-lime  (Dark Charcoal & Electric Lime)
+   3. northpay-amber (Warm Dark Espresso & Tangerine)
    ═══════════════════════════════════════════════════════════ */
 
 @layer base {
-  :root {
-    /* Unified Noir / Slate Pro Design System (70/20/10) */
-    --brand-50: #f8fafc;
-    --brand-100: #f1f5f9;
-    --brand-200: #e2e8f0;
-    --brand-300: #cbd5e1;
-    --brand-400: #94a3b8;
-    --brand-500: #475569;
-    --brand-600: #0f172a;
-    --brand-700: #020617;
-    --brand-800: #020617;
-    --brand-900: #000000;
+  :root,
+  [data-theme="eco-mint"] {
+    --app-bg: #f1f5f2;
+    --card-bg: #ffffff;
+    --card-subtle: #f7faf8;
+    --card-border: #dde6df;
+    --text-main: #0f1c15;
+    --text-muted: #55695d;
 
-    /* Semantic Accents */
-    --accent-400: #64748b;
-    --accent-500: #334155;
-    --accent-600: #0f172a;
+    --accent: #16a34a;
+    --accent-hover: #15803d;
+    --accent-soft: rgba(22, 163, 74, 0.12);
+    --accent-fg: #ffffff;
 
-    /* Surface Colors — Matte Obsidian Sidebar */
-    --sidebar-bg: #09090b;
+    --sidebar-bg: #0b1410;
     --sidebar-hover: rgba(255, 255, 255, 0.06);
-    --sidebar-active: rgba(255, 255, 255, 0.11);
+    --sidebar-active: #16a34a;
+    --sidebar-active-fg: #ffffff;
     --sidebar-border: rgba(255, 255, 255, 0.07);
-    --sidebar-text: #a1a1aa;
-    --sidebar-text-active: #ffffff;
+    --sidebar-text: #94a89c;
 
-    /* Subtle surface */
-    --glass-bg: rgba(255, 255, 255, 0.04);
-    --glass-border: rgba(255, 255, 255, 0.08);
-
-    /* Restrained SaaS Shadows */
-    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
-    --shadow-card-hover: 0 4px 12px rgba(15, 23, 42, 0.06);
-    --shadow-elevated: 0 16px 40px rgba(15, 23, 42, 0.12);
-
-    /* Transitions */
+    --header-bg: rgba(255, 255, 255, 0.9);
+    --shadow-card: 0 1px 2px rgba(11, 20, 16, 0.05);
     --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  }
 
-    /* Border Radius */
-    --radius-sm: 6px;
-    --radius-md: 10px;
-    --radius-lg: 14px;
-    --radius-xl: 18px;
-    --radius-2xl: 20px;
+  [data-theme="obsidian-lime"] {
+    --app-bg: #0d0f10;
+    --card-bg: #15181b;
+    --card-subtle: #1c2024;
+    --card-border: #252a30;
+    --text-main: #f3f5f6;
+    --text-muted: #939ca6;
+
+    --accent: #b4f745;
+    --accent-hover: #a3e635;
+    --accent-soft: rgba(180, 247, 69, 0.14);
+    --accent-fg: #0d0f10;
+
+    --sidebar-bg: #0a0c0d;
+    --sidebar-hover: rgba(255, 255, 255, 0.05);
+    --sidebar-active: #b4f745;
+    --sidebar-active-fg: #0d0f10;
+    --sidebar-border: rgba(255, 255, 255, 0.06);
+    --sidebar-text: #8c959f;
+
+    --header-bg: rgba(13, 15, 16, 0.92);
+    --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35);
+    --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  [data-theme="northpay-amber"] {
+    --app-bg: #0d0b0a;
+    --card-bg: #161311;
+    --card-subtle: #1f1b18;
+    --card-border: #2b2521;
+    --text-main: #f5f2ef;
+    --text-muted: #a3988f;
+
+    --accent: #f97316;
+    --accent-hover: #ea580c;
+    --accent-soft: rgba(249, 115, 22, 0.15);
+    --accent-fg: #ffffff;
+
+    --sidebar-bg: #0a0807;
+    --sidebar-hover: rgba(255, 255, 255, 0.05);
+    --sidebar-active: #f97316;
+    --sidebar-active-fg: #ffffff;
+    --sidebar-border: rgba(255, 255, 255, 0.06);
+    --sidebar-text: #9a8f86;
+
+    --header-bg: rgba(13, 11, 10, 0.92);
+    --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.4);
+    --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   * {
@@ -60,16 +94,19 @@
 
   html {
     scroll-behavior: smooth;
+    background-color: var(--app-bg);
+    color: var(--text-main);
   }
 
   body {
-    @apply bg-slate-50 text-slate-900 antialiased;
+    background-color: var(--app-bg);
+    color: var(--text-main);
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
     font-feature-settings: 'cv11', 'ss01', 'ss03';
     letter-spacing: -0.011em;
+    transition: background-color 0.2s ease, color 0.2s ease;
   }
 
-  /* Custom Scrollbar */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -85,203 +122,180 @@
     background: rgba(148, 163, 184, 0.5);
   }
 
-  /* Selection */
   ::selection {
-    background: rgba(15, 23, 42, 0.12);
-    color: #0f172a;
+    background: var(--accent-soft);
+    color: var(--text-main);
   }
 }
 
 /* ═══════════════════════════════════════════════════════════
-   KEYFRAME ANIMATIONS
+   GLOBAL DARK-MODE ADAPTATION FOR ALL TABS & MODALS
+   Ensures Leads, Orders, Inventory, Finances, Meta Ads, etc.
+   look native and eye-friendly in Obsidian Lime & Northpay Amber
+   ═══════════════════════════════════════════════════════════ */
+
+[data-theme="obsidian-lime"] .app-shell,
+[data-theme="northpay-amber"] .app-shell {
+  background-color: var(--app-bg);
+  color: var(--text-main);
+}
+
+[data-theme="obsidian-lime"] .bg-white,
+[data-theme="northpay-amber"] .bg-white,
+[data-theme="obsidian-lime"] .bg-white\/95,
+[data-theme="northpay-amber"] .bg-white\/95,
+[data-theme="obsidian-lime"] .bg-white\/90,
+[data-theme="northpay-amber"] .bg-white\/90 {
+  background-color: var(--card-bg) !important;
+}
+
+[data-theme="obsidian-lime"] .bg-slate-50,
+[data-theme="northpay-amber"] .bg-slate-50,
+[data-theme="obsidian-lime"] .bg-slate-50\/80,
+[data-theme="northpay-amber"] .bg-slate-50\/80,
+[data-theme="obsidian-lime"] .bg-slate-50\/70,
+[data-theme="northpay-amber"] .bg-slate-50\/70,
+[data-theme="obsidian-lime"] .bg-slate-50\/50,
+[data-theme="northpay-amber"] .bg-slate-50\/50 {
+  background-color: var(--card-subtle) !important;
+}
+
+[data-theme="obsidian-lime"] .bg-slate-100,
+[data-theme="northpay-amber"] .bg-slate-100,
+[data-theme="obsidian-lime"] .hover\:bg-slate-100:hover,
+[data-theme="northpay-amber"] .hover\:bg-slate-100:hover,
+[data-theme="obsidian-lime"] .hover\:bg-slate-50:hover,
+[data-theme="northpay-amber"] .hover\:bg-slate-50:hover,
+[data-theme="obsidian-lime"] .hover\:bg-slate-50\/70:hover,
+[data-theme="northpay-amber"] .hover\:bg-slate-50\/70:hover {
+  background-color: var(--card-subtle) !important;
+}
+
+[data-theme="obsidian-lime"] .border-slate-200,
+[data-theme="northpay-amber"] .border-slate-200,
+[data-theme="obsidian-lime"] .border-slate-200\/90,
+[data-theme="northpay-amber"] .border-slate-200\/90,
+[data-theme="obsidian-lime"] .border-slate-200\/80,
+[data-theme="northpay-amber"] .border-slate-200\/80,
+[data-theme="obsidian-lime"] .border-slate-100,
+[data-theme="northpay-amber"] .border-slate-100,
+[data-theme="obsidian-lime"] .divide-slate-100 > :not(:last-child),
+[data-theme="northpay-amber"] .divide-slate-100 > :not(:last-child),
+[data-theme="obsidian-lime"] .divide-slate-200 > :not(:last-child),
+[data-theme="northpay-amber"] .divide-slate-200 > :not(:last-child) {
+  border-color: var(--card-border) !important;
+}
+
+[data-theme="obsidian-lime"] .text-slate-900,
+[data-theme="northpay-amber"] .text-slate-900,
+[data-theme="obsidian-lime"] .text-slate-800,
+[data-theme="northpay-amber"] .text-slate-800 {
+  color: var(--text-main) !important;
+}
+
+[data-theme="obsidian-lime"] .text-slate-700,
+[data-theme="northpay-amber"] .text-slate-700,
+[data-theme="obsidian-lime"] .text-slate-600,
+[data-theme="northpay-amber"] .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+[data-theme="obsidian-lime"] .text-slate-500,
+[data-theme="northpay-amber"] .text-slate-500,
+[data-theme="obsidian-lime"] .text-slate-400,
+[data-theme="northpay-amber"] .text-slate-400 {
+  color: var(--text-muted) !important;
+}
+
+[data-theme="obsidian-lime"] input,
+[data-theme="obsidian-lime"] select,
+[data-theme="obsidian-lime"] textarea,
+[data-theme="northpay-amber"] input,
+[data-theme="northpay-amber"] select,
+[data-theme="northpay-amber"] textarea {
+  background-color: var(--card-subtle) !important;
+  color: var(--text-main) !important;
+  border-color: var(--card-border) !important;
+}
+
+[data-theme="obsidian-lime"] .bg-emerald-50,
+[data-theme="northpay-amber"] .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+[data-theme="obsidian-lime"] .bg-rose-50,
+[data-theme="northpay-amber"] .bg-rose-50 {
+  background-color: rgba(244, 63, 94, 0.14) !important;
+}
+[data-theme="obsidian-lime"] .bg-amber-50,
+[data-theme="northpay-amber"] .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+[data-theme="obsidian-lime"] .bg-indigo-50,
+[data-theme="northpay-amber"] .bg-indigo-50,
+[data-theme="obsidian-lime"] .bg-blue-50,
+[data-theme="northpay-amber"] .bg-blue-50 {
+  background-color: rgba(59, 130, 246, 0.14) !important;
+}
+
+/* Soft tinted Eco Mint canvas */
+[data-theme="eco-mint"] .app-shell {
+  background-color: var(--app-bg);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   ANIMATIONS
    ═══════════════════════════════════════════════════════════ */
 
 @keyframes fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-
 @keyframes fadeInUp {
-  from { opacity: 0; transform: translateY(12px); }
+  from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: translateY(0); }
 }
-
-@keyframes fadeInDown {
-  from { opacity: 0; transform: translateY(-8px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes slideInLeft {
-  from { opacity: 0; transform: translateX(-20px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
-@keyframes slideInRight {
-  from { opacity: 0; transform: translateX(20px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
-@keyframes slideInUp {
-  from { opacity: 0; transform: translateY(100%); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
 @keyframes scaleIn {
-  from { opacity: 0; transform: scale(0.95); }
+  from { opacity: 0; transform: scale(0.96); }
   to { opacity: 1; transform: scale(1); }
 }
-
-@keyframes shimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
-}
-
-@keyframes pulse-glow {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.4); }
-  50% { box-shadow: 0 0 0 8px rgba(244, 63, 94, 0); }
-}
-
-@keyframes float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-6px); }
-}
-
-@keyframes spin-slow {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
 @keyframes toast-in {
   from { opacity: 0; transform: translateX(100%) scale(0.95); }
   to { opacity: 1; transform: translateX(0) scale(1); }
 }
-
-@keyframes toast-out {
-  from { opacity: 1; transform: translateX(0) scale(1); }
-  to { opacity: 0; transform: translateX(100%) scale(0.95); }
-}
-
 @keyframes progress-bar {
   from { width: 100%; }
   to { width: 0%; }
 }
 
-@keyframes shake {
-  0%, 100% { transform: translateX(0); }
-  10%, 30%, 50%, 70%, 90% { transform: translateX(-3px); }
-  20%, 40%, 60%, 80% { transform: translateX(3px); }
-}
-
-@keyframes counter-up {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes gradient-shift {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
-}
-
-@keyframes backdrop-in {
-  from { opacity: 0; backdrop-filter: blur(0px); }
-  to { opacity: 1; backdrop-filter: blur(8px); }
-}
-
-/* ═══════════════════════════════════════════════════════════
-   ANIMATION UTILITIES
-   ═══════════════════════════════════════════════════════════ */
-
 @layer utilities {
-  .animate-fade-in {
-    animation: fadeIn 0.3s var(--ease-smooth) both;
-  }
-  .animate-fade-in-up {
-    animation: fadeInUp 0.4s var(--ease-smooth) both;
-  }
-  .animate-fade-in-down {
-    animation: fadeInDown 0.3s var(--ease-smooth) both;
-  }
-  .animate-slide-in-left {
-    animation: slideInLeft 0.3s var(--ease-spring) both;
-  }
-  .animate-slide-in-right {
-    animation: slideInRight 0.3s var(--ease-spring) both;
-  }
-  .animate-scale-in {
-    animation: scaleIn 0.25s var(--ease-spring) both;
-  }
-  .animate-toast-in {
-    animation: toast-in 0.4s var(--ease-spring) both;
-  }
-  .animate-toast-out {
-    animation: toast-out 0.3s var(--ease-smooth) both;
-  }
-  .animate-shake {
-    animation: shake 0.5s ease-in-out;
-  }
-  .animate-float {
-    animation: float 3s ease-in-out infinite;
-  }
-  .animate-pulse-glow {
-    animation: pulse-glow 2s ease-in-out infinite;
-  }
-  .animate-shimmer {
-    background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.05) 50%, transparent 100%);
-    background-size: 200% 100%;
-    animation: shimmer 2s infinite;
-  }
-  .animate-gradient-shift {
-    background-size: 200% 200%;
-    animation: gradient-shift 3s ease infinite;
-  }
-  .animate-counter-up {
-    animation: counter-up 0.5s var(--ease-spring) both;
-  }
-  .animate-backdrop-in {
-    animation: backdrop-in 0.3s ease both;
-  }
+  .animate-fade-in { animation: fadeIn 0.25s var(--ease-smooth) both; }
+  .animate-fade-in-up { animation: fadeInUp 0.3s var(--ease-smooth) both; }
+  .animate-scale-in { animation: scaleIn 0.2s var(--ease-spring) both; }
+  .animate-toast-in { animation: toast-in 0.35s var(--ease-spring) both; }
 
-  /* Stagger delays for sequential animations */
-  .stagger-1 { animation-delay: 0.05s; }
-  .stagger-2 { animation-delay: 0.1s; }
-  .stagger-3 { animation-delay: 0.15s; }
-  .stagger-4 { animation-delay: 0.2s; }
-  .stagger-5 { animation-delay: 0.25s; }
-  .stagger-6 { animation-delay: 0.3s; }
-  .stagger-7 { animation-delay: 0.35s; }
-  .stagger-8 { animation-delay: 0.4s; }
-
-  /* Glass morphism */
-  .glass {
-    background: var(--glass-bg);
-    border: 1px solid var(--glass-border);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-  }
-
-  .glass-light {
-    background: rgba(255, 255, 255, 0.7);
-    border: 1px solid rgba(255, 255, 255, 0.8);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-  }
-
-  /* Clean SaaS Card */
   .card-premium {
-    @apply bg-white rounded-xl border border-slate-200/90 transition-colors duration-150;
+    background-color: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 16px;
     box-shadow: var(--shadow-card);
-  }
-  .card-premium:hover {
-    border-color: rgba(148, 163, 184, 0.45);
+    transition: border-color 0.15s ease;
   }
 
-  /* Crisp Brand Accent Text */
-  .text-gradient-brand {
-    color: #e4e4e7;
+  .card-featured {
+    background: linear-gradient(145deg, #0d1c14 0%, #09120d 100%);
+    border: 1px solid rgba(22, 163, 74, 0.28);
+    color: #ffffff;
+    border-radius: 16px;
+  }
+  [data-theme="obsidian-lime"] .card-featured {
+    background: linear-gradient(145deg, #1a2315 0%, #14181a 100%);
+    border-color: rgba(180, 247, 69, 0.28);
+  }
+  [data-theme="northpay-amber"] .card-featured {
+    background: linear-gradient(145deg, #27170d 0%, #161210 100%);
+    border-color: rgba(249, 115, 22, 0.32);
   }
 
-  /* Hide scrollbar but keep functionality */
   .scrollbar-none {
     -ms-overflow-style: none;
     scrollbar-width: none;
@@ -290,145 +304,128 @@
     display: none;
   }
 
-  /* Focus ring */
-  .focus-ring {
-    @apply focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900;
-  }
-
-  /* Skeleton loading */
-  .skeleton {
-    @apply bg-slate-200 rounded-lg;
-    background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
-    background-size: 200% 100%;
-    animation: shimmer 1.5s infinite;
-  }
-
-  /* KPI Number Animation */
-  .kpi-number {
-    @apply text-3xl font-black text-slate-900 tracking-tight;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Active scale for buttons */
   .active-scale {
-    @apply transition-transform active:scale-[0.97];
+    @apply transition-transform active:scale-[0.98];
+  }
+
+  .kpi-number {
+    @apply text-2xl font-bold tracking-tight;
+    color: var(--text-main);
+    font-variant-numeric: tabular-nums;
   }
 }
 
 /* ═══════════════════════════════════════════════════════════
-   COMPONENT-SPECIFIC STYLES
+   THEME-AWARE COMPONENTS
    ═══════════════════════════════════════════════════════════ */
 
-/* Matte Obsidian Sidebar (Unslop SaaS) */
 .sidebar-premium {
   background: var(--sidebar-bg);
   border-right: 1px solid var(--sidebar-border);
 }
 
-/* Sidebar nav item styles */
 .sidebar-nav-item {
-  @apply w-full flex items-center justify-between px-3 py-2 text-[13px] font-medium rounded-lg transition-colors duration-150 cursor-pointer;
+  @apply w-full flex items-center justify-between px-3 py-2 text-[13px] font-medium rounded-xl transition-all duration-150 cursor-pointer;
   color: var(--sidebar-text);
 }
 
 .sidebar-nav-item:hover {
   background: var(--sidebar-hover);
-  color: #f4f4f5;
+  color: #ffffff;
 }
 
 .sidebar-nav-item.active {
   background: var(--sidebar-active);
-  color: var(--sidebar-text-active);
-  font-weight: 600;
+  color: var(--sidebar-active-fg);
+  font-weight: 700;
 }
 
-/* Restrained KPI Card (no rainbow top strips) */
-.kpi-card {
-  @apply relative;
+.top-header-bar {
+  background-color: var(--header-bg);
+  border-bottom: 1px solid var(--card-border);
 }
 
-/* Premium Table Styles */
+.btn-primary {
+  @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all duration-150 cursor-pointer active:scale-[0.98];
+  background-color: var(--accent);
+  color: var(--accent-fg);
+}
+.btn-primary:hover {
+  background-color: var(--accent-hover);
+}
+
+.btn-secondary {
+  @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer active:scale-[0.98];
+  background-color: var(--card-bg);
+  color: var(--text-main);
+  border: 1px solid var(--card-border);
+}
+.btn-secondary:hover {
+  background-color: var(--card-subtle);
+}
+
+.btn-ghost {
+  @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors duration-150 cursor-pointer active:scale-[0.98];
+  background-color: var(--card-subtle);
+  color: var(--text-main);
+}
+
+.input-premium {
+  @apply w-full px-3.5 py-2 text-sm rounded-xl transition-colors duration-150 focus:outline-none;
+  background-color: var(--card-bg);
+  color: var(--text-main);
+  border: 1px solid var(--card-border);
+}
+
+.accent-bar {
+  background-color: var(--accent);
+}
+
+.accent-text {
+  color: var(--accent);
+}
+
+.accent-badge {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
 .table-premium thead {
-  @apply bg-slate-50/80 border-b border-slate-200;
+  background-color: var(--card-subtle);
+  border-bottom: 1px solid var(--card-border);
 }
 .table-premium thead th {
-  @apply py-3.5 px-4 text-[11px] font-extrabold text-slate-500 uppercase tracking-wider;
-}
-.table-premium tbody tr {
-  @apply transition-colors duration-150;
-}
-.table-premium tbody tr:hover {
-  @apply bg-slate-50/60;
+  @apply py-3 px-4 text-[11px] font-bold uppercase tracking-wider;
+  color: var(--text-muted);
 }
 .table-premium tbody td {
-  @apply py-3.5 px-4;
+  @apply py-3 px-4;
 }
 
-/* Modal backdrop */
 .modal-backdrop {
   @apply fixed inset-0 z-50 flex items-center justify-center p-4;
-  background: rgba(15, 23, 42, 0.6);
-  animation: backdrop-in 0.3s ease both;
+  background: rgba(0, 0, 0, 0.65);
 }
 
 .modal-content {
-  @apply bg-white rounded-2xl shadow-2xl border border-slate-200 w-full;
-  animation: scaleIn 0.25s var(--ease-spring) both;
+  background-color: var(--card-bg);
+  border: 1px solid var(--card-border);
+  @apply rounded-2xl shadow-2xl w-full;
+  animation: scaleIn 0.2s var(--ease-spring) both;
   max-height: 90vh;
   overflow-y: auto;
 }
 
-/* Toast progress bar */
 .toast-progress {
   @apply absolute bottom-0 left-0 h-0.5 rounded-full;
   animation: progress-bar 4.5s linear forwards;
 }
 
-/* Clean Input */
-.input-premium {
-  @apply w-full px-3.5 py-2 text-sm rounded-lg border border-slate-200 bg-white transition-colors duration-150;
-  @apply focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900;
-  @apply placeholder-slate-400;
-}
-
-/* Unified Primary Button (Matte Noir Pro) */
-.btn-primary {
-  @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 transition-colors duration-150 cursor-pointer active:scale-[0.98];
-}
-
-.btn-secondary {
-  @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors duration-150 cursor-pointer active:scale-[0.98];
-  @apply bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 hover:text-slate-900;
-}
-
-.btn-ghost {
-  @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors duration-150 cursor-pointer active:scale-[0.98];
-  @apply bg-slate-100 text-slate-700 hover:bg-slate-200;
-}
-
-/* Badge styles */
-.badge {
-  @apply inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold;
-}
-
-/* Status dot */
-.status-dot {
-  @apply w-2 h-2 rounded-full shrink-0;
-}
-.status-dot.online {
-  @apply bg-emerald-500;
-  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
-}
-
-/* Loading skeleton for cards */
-.skeleton-card {
-  @apply bg-white rounded-2xl border border-slate-200/60 p-5 space-y-4;
-}
-
-/* Responsive table on mobile */
 @media (max-width: 768px) {
   .table-responsive-cards tbody tr {
-    @apply block mb-3 p-4 rounded-xl bg-white border border-slate-200 shadow-xs;
+    background-color: var(--card-bg);
+    border: 1px solid var(--card-border);
+    @apply block mb-3 p-4 rounded-xl;
   }
   .table-responsive-cards thead {
     @apply hidden;
@@ -438,6 +435,7 @@
   }
   .table-responsive-cards tbody td::before {
     content: attr(data-label);
-    @apply block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-0.5;
+    color: var(--text-muted);
+    @apply block text-[10px] font-bold uppercase tracking-wider mb-0.5;
   }
 }

@@ -27,10 +27,18 @@ export function TopHeader({
   stats,
   stuckReturnRequested = [],
   carrierUnscannedReturns = [],
-  onNavigate
+  onNavigate,
+  theme = 'obsidian-lime',
+  onChangeTheme
 }) {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
+
+  const THEMES = [
+    { id: 'obsidian-lime', label: 'Obsidian Lime', dot: '#b4f745', bg: '#15181b' },
+    { id: 'eco-mint', label: 'Eco Mint', dot: '#16a34a', bg: '#eef4f0' },
+    { id: 'northpay-amber', label: 'Northpay Amber', dot: '#f97316', bg: '#161311' },
+  ];
 
   const isAdmin = currentUser?.role === 'admin';
 
@@ -61,7 +69,7 @@ export function TopHeader({
   const totalAlerts = (stuckReturnsCount > 0 ? 1 : 0) + (unscannedCount > 0 ? 1 : 0) + (lowStockCount > 0 ? 1 : 0) + (unsentOrders > 0 ? 1 : 0);
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 h-14 mb-5 flex items-center justify-between gap-4">
+    <header className="sticky top-0 z-30 top-header-bar backdrop-blur-md px-4 sm:px-6 lg:px-8 h-14 mb-5 flex items-center justify-between gap-4">
       <div className="min-w-0 flex items-center gap-2.5">
         <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
           {currentMeta.title}
@@ -70,14 +78,44 @@ export function TopHeader({
 
       {/* Right Actions & Profile */}
       <div className="flex items-center gap-2 shrink-0">
+        {/* 3-Theme Instant Switcher */}
+        {onChangeTheme && (
+          <div
+            className="flex items-center gap-1 p-1 rounded-xl border border-slate-200 bg-slate-50"
+            title="Changer de thème"
+          >
+            {THEMES.map((t) => {
+              const active = theme === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onChangeTheme(t.id)}
+                  title={t.label}
+                  className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                    active ? 'shadow-xs ring-1 ring-slate-400/40' : 'opacity-65 hover:opacity-100'
+                  }`}
+                  style={active ? { backgroundColor: t.bg, color: t.id === 'eco-mint' ? '#0f1c15' : '#ffffff' } : undefined}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: t.dot }}
+                  />
+                  <span className="hidden xl:inline">{t.label.split(' ')[1]}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Quick sync button */}
         <button
           onClick={onSyncAll}
           disabled={syncing}
           title="Synchroniser les statuts de livraison"
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+          className="btn-secondary disabled:opacity-50"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin text-slate-900' : 'text-slate-500'}`} />
+          <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
           <span className="hidden lg:inline">{syncing ? 'Sync...' : 'Sync'}</span>
         </button>
 
@@ -85,7 +123,7 @@ export function TopHeader({
         <button
           onClick={onOpenNewOrderModal}
           title="Créer une nouvelle commande"
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+          className="btn-primary"
         >
           <Plus className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Nouvelle commande</span>

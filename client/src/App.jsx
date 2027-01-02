@@ -83,6 +83,19 @@ function getTabFromPathname(pathname) {
 export function App() {
   const [currentUser, setCurrentUser] = useState(() => api.getStoredUser());
   const [authChecking, setAuthChecking] = useState(true);
+  const [theme, setTheme] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('eco_theme') || 'obsidian-lime';
+    }
+    return 'obsidian-lime';
+  });
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-theme', theme);
+      localStorage.setItem('eco_theme', theme);
+    }
+  }, [theme]);
 
   const [activeTab, setActiveTabState] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -808,7 +821,7 @@ export function App() {
     : activeTab;
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
+    <div className="min-h-screen app-shell flex flex-col lg:flex-row">
       {/* Left Sidebar Navigation */}
       <Sidebar
         activeTab={currentTab}
@@ -837,6 +850,8 @@ export function App() {
           stuckReturnRequested={stuckReturnRequested}
           carrierUnscannedReturns={carrierUnscannedReturns}
           onNavigate={(tab) => setActiveTab(tab)}
+          theme={theme}
+          onChangeTheme={setTheme}
         />
 
         <div className="px-4 sm:px-6 lg:px-8">

@@ -245,22 +245,40 @@ export function DashboardTab({
 
       {/* 4 Core KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Featured Primary Revenue Card (inspired by Eco Mint & Northpay) */}
+        <div className="card-featured p-4 flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-white/70">CA encaissé (livré)</span>
+            <DollarSign className="w-4 h-4 accent-text" />
+          </div>
+          <div className="mt-2 flex items-baseline gap-1.5">
+            <span className="text-2xl font-bold text-white tabular-nums">
+              {(kpis.totalRevenue || 0).toLocaleString()}
+            </span>
+            <span className="text-xs font-bold accent-text">DH</span>
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center justify-between text-xs tabular-nums">
+            <span className="text-white/60">CA projeté</span>
+            <span className="font-semibold text-white">{(kpis.projectedRevenue || 0).toLocaleString()} DH</span>
+          </div>
+        </div>
+
         <div className="card-premium p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500">Commandes</span>
             <PackageCheck className="w-4 h-4 text-slate-400" />
           </div>
           <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-bold text-slate-900 tabular-nums">{kpis.totalOrders || 0}</span>
+            <span className="kpi-number">{kpis.totalOrders || 0}</span>
             <span className="text-[11px] font-medium text-slate-500 tabular-nums">
               {kpis.inProgressOrders || 0} en cours
             </span>
           </div>
           <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs tabular-nums">
-            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+            <span className="inline-flex items-center gap-1 text-emerald-500 font-semibold">
               <CheckCircle2 className="w-3.5 h-3.5" /> {kpis.deliveredOrders || 0} livrées
             </span>
-            <span className="inline-flex items-center gap-1 text-rose-600 font-semibold">
+            <span className="inline-flex items-center gap-1 text-rose-500 font-semibold">
               <RotateCcw className="w-3.5 h-3.5" /> {kpis.returnedOrders || 0} retours
             </span>
           </div>
@@ -272,35 +290,18 @@ export function DashboardTab({
             <TrendingUp className="w-4 h-4 text-slate-400" />
           </div>
           <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-bold text-slate-900 tabular-nums">{kpis.deliveryRate || 0}%</span>
-            <span className="text-[11px] font-medium text-rose-600 tabular-nums">
+            <span className="kpi-number">{kpis.deliveryRate || 0}%</span>
+            <span className="text-[11px] font-semibold text-rose-500 tabular-nums">
               {kpis.returnRate || 0}% retour
             </span>
           </div>
           <div className="mt-3 pt-2.5 border-t border-slate-100">
             <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
               <div
-                className="h-full bg-slate-900 rounded-full transition-all duration-500"
+                className="h-full accent-bar rounded-full transition-all duration-500"
                 style={{ width: `${Math.min(kpis.deliveryRate || 0, 100)}%` }}
               />
             </div>
-          </div>
-        </div>
-
-        <div className="card-premium p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">CA encaissé (livré)</span>
-            <DollarSign className="w-4 h-4 text-slate-400" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-1">
-            <span className="text-2xl font-bold text-slate-900 tabular-nums">
-              {(kpis.totalRevenue || 0).toLocaleString()}
-            </span>
-            <span className="text-xs font-semibold text-slate-400">DH</span>
-          </div>
-          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs tabular-nums">
-            <span className="text-slate-500">CA projeté</span>
-            <span className="font-semibold text-slate-800">{(kpis.projectedRevenue || 0).toLocaleString()} DH</span>
           </div>
         </div>
 
@@ -310,7 +311,7 @@ export function DashboardTab({
             <Users className="w-4 h-4 text-slate-400" />
           </div>
           <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-bold text-slate-900 tabular-nums">{kpis.conversionRate || 0}%</span>
+            <span className="kpi-number">{kpis.conversionRate || 0}%</span>
             <span className="text-[11px] font-medium text-slate-500 tabular-nums">
               {kpis.convertedLeads || 0} / {kpis.totalLeads || 0}
             </span>
@@ -319,7 +320,7 @@ export function DashboardTab({
             <span className="text-slate-500">Total leads</span>
             <button
               onClick={() => onNavigate('leads')}
-              className="font-semibold text-slate-900 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+              className="font-semibold accent-text hover:underline inline-flex items-center gap-0.5 cursor-pointer"
             >
               Ouvrir <ArrowUpRight className="w-3 h-3" />
             </button>
@@ -420,9 +421,9 @@ export function DashboardTab({
                     <span className="font-bold text-slate-900">{c.name}</span>
                     <span className="font-bold text-slate-900 tabular-nums">{c.rate}% livré</span>
                   </div>
-                  <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-slate-900 rounded-full"
+                      className="h-full accent-bar rounded-full"
                       style={{ width: `${Math.min(c.rate, 100)}%` }}
                     />
                   </div>
