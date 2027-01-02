@@ -23,7 +23,8 @@ import {
   Smartphone,
   Megaphone,
   Eye,
-  EyeOff
+  EyeOff,
+  History
 } from 'lucide-react';
 import {
   testMaberrConnection,
@@ -38,6 +39,7 @@ import {
   syncMetaAds
 } from '../api';
 import { HistoricalImportSection } from './HistoricalImportSection';
+import { VersionHistorySection } from './VersionHistorySection';
 
 export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImported }) {
   const [activeSubTab, setActiveSubTab] = useState('integrations'); // 'integrations' | 'maberr' | 'logs'
@@ -470,7 +472,24 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
           <FileText className="w-3.5 h-3.5" />
           <span>Import Google Sheet</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('versions')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            activeSubTab === 'versions'
+              ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30'
+              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+          }`}
+        >
+          <History className="w-3.5 h-3.5" />
+          <span>🕘 Historique des versions</span>
+        </button>
       </div>
+
+      {activeSubTab === 'versions' && (
+        <VersionHistorySection onShowToast={onShowToast} onRestored={onDataImported} />
+      )}
 
       {activeSubTab === 'import' && (
         <HistoricalImportSection onShowToast={onShowToast} onImportSuccess={onDataImported} />

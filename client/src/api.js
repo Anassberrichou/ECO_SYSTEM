@@ -597,6 +597,46 @@ export async function fetchMetaTokenStatus() {
   return res.json();
 }
 
+// ─── 🕘 VERSION HISTORY & ROLLBACK ────────────────────────────
+export async function fetchVersionHistory() {
+  const res = await authFetch(`${API_BASE}/versions`);
+  return res.json();
+}
+
+export async function updateVersionRetention(retentionDays) {
+  const res = await authFetch(`${API_BASE}/versions/retention`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ retentionDays }),
+  });
+  return res.json();
+}
+
+export async function createVersionSnapshot(label = '') {
+  const res = await authFetch(`${API_BASE}/versions/snapshot`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ label }),
+  });
+  return res.json();
+}
+
+export async function restoreVersionRevision(id) {
+  const res = await authFetch(`${API_BASE}/versions/restore/${id}`, {
+    method: 'POST',
+  });
+  return res.json();
+}
+
+export async function restoreVersionSnapshot(id, scope = 'inventory') {
+  const res = await authFetch(`${API_BASE}/versions/snapshot/${id}/restore`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scope }),
+  });
+  return res.json();
+}
+
 export async function mapMetaCampaignProduct(campaignId, produit) {
   const res = await authFetch(`${API_BASE}/meta-ads/map-product`, {
     method: 'POST',

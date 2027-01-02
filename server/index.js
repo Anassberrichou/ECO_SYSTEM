@@ -5,6 +5,7 @@ const db = require('./db');
 const maberrService = require('./services/maberrService');
 const forcelogService = require('./services/forcelogService');
 const metaAdsService = require('./services/metaAdsService');
+const versionHistoryService = require('./services/versionHistoryService');
 const whatsappService = require('./services/whatsappService');
 const webhookService = require('./services/webhookService');
 const googleSheetSyncService = require('./services/googleSheetSyncService');
@@ -242,6 +243,19 @@ function optionalAuth(req, res, next) {
   const session = verifySessionToken(token);
   if (session) req.user = session;
   next();
+}
+
+function getActorName(req) {
+  try {
+    if (req?.user) return req.user.nom || req.user.username || 'admin';
+    const authHeader = req?.headers?.['authorization'];
+    const token = authHeader && authHeader.split(' ')[1];
+    if (token) {
+      const s = verifySessionToken(token);
+      if (s) return s.nom || s.username || 'admin';
+    }
+  } catch {}
+  return 'admin';
 }
 
 function requireAuth(req, res, next) {
@@ -485,6 +499,16 @@ app.put('/api/leads/:id', async (req, res) => {
     const newValues = req.body;
     const updatedLead = db.updateLead(id, newValues);
 
+    versionHistoryService.recordRevision(db, {
+      actor: getActorName(req),
+      entity: 'lead',
+      action: 'UPDATE',
+      entityId: id,
+      summary: `Modification Lead : ${oldLead.nom || oldLead.telephone || id}`,
+      before: oldLead,
+      after: updatedLead
+    });
+
     // Background sync to Google Sheet (if enabled)
     googleSheetSyncService.updateLead(updatedLead).catch(e => console.error('Sheet Sync Lead Update Error:', e.message));
 
@@ -532,7 +556,19 @@ app.put('/api/leads/:id', async (req, res) => {
 });
 
 app.delete('/api/leads/:id', (req, res) => {
+  const oldLead = db.getLeadById(req.params.id);
   const success = db.deleteLead(req.params.id);
+  if (success && oldLead) {
+    versionHistoryService.recordRevision(db, {
+      actor: getActorName(req),
+      entity: 'lead',
+      action: 'DELETE',
+      entityId: req.params.id,
+      summary: `Suppression Lead : ${oldLead.nom || oldLead.telephone || req.params.id}`,
+      before: oldLead,
+      after: null
+    });
+  }
   res.json({ success });
 });
 
@@ -650,6 +686,16 @@ app.put('/api/orders/:id', async (req, res) => {
 
     const updatedOrder = db.updateOrder(id, newValues);
 
+    versionHistoryService.recordRevision(db, {
+      actor: getActorName(req),
+      entity: 'order',
+      action: 'UPDATE',
+      entityId: id,
+      summary: `Modification Commande ${oldOrder.codeSuivi || id} (${oldOrder.destinataire || ''})`,
+      before: oldOrder,
+      after: updatedOrder
+    });
+
     // Background sync to Google Sheet
     googleSheetSyncService.updateOrderStatus(updatedOrder).catch(e => console.error('Sheet Sync Order Update Error:', e.message));
 
@@ -679,7 +725,19 @@ app.put('/api/orders/:id', async (req, res) => {
 });
 
 app.delete('/api/orders/:id', (req, res) => {
+  const oldOrder = db.getOrderById(req.params.id);
   const success = db.deleteOrder(req.params.id);
+  if (success && oldOrder) {
+    versionHistoryService.recordRevision(db, {
+      actor: getActorName(req),
+      entity: 'order',
+      action: 'DELETE',
+      entityId: req.params.id,
+      summary: `Suppression Commande ${oldOrder.codeSuivi || req.params.id} (${oldOrder.destinataire || ''})`,
+      before: oldOrder,
+      after: null
+    });
+  }
   res.json({ success });
 });
 
@@ -1547,6 +1605,15 @@ app.get('/api/inventory', (req, res) => {
 app.post('/api/inventory', (req, res) => {
   try {
     const item = db.addInventoryItem(req.body);
+    versionHistoryService.recordRevision(db, {
+      actor: getActorName(req),
+      entity: 'inventory',
+      action: 'CREATE',
+      entityId: item.id,
+      summary: `Ajout Inventaire : ${item.produit} (${item.variante || 'Standard'})`,
+      before: null,
+      after: item
+    });
     // Background sync to Google Sheet
     googleSheetSyncService.syncInventory(item).catch(e => console.error('Sheet Sync Inventory Error:', e.message));
     res.status(201).json({ success: true, data: item });
@@ -1567,15 +1634,39 @@ app.post('/api/inventory/batch', (req, res) => {
 });
 
 app.put('/api/inventory/:id', (req, res) => {
+  const oldItem = (db.data.inventory || []).find(i => i.id === req.params.id);
   const item = db.updateInventoryItem(req.params.id, req.body);
   if (!item) return res.status(404).json({ success: false, message: "Produit introuvable" });
+  if (oldItem) {
+    versionHistoryService.recordRevision(db, {
+      actor: getActorName(req),
+      entity: 'inventory',
+      action: 'UPDATE',
+      entityId: item.id,
+      summary: `Modification Stock : ${item.produit} (${item.variante || 'Standard'})`,
+      before: { ...oldItem },
+      after: { ...item }
+    });
+  }
   // Background sync to Google Sheet
   googleSheetSyncService.syncInventory(item).catch(e => console.error('Sheet Sync Inventory Update Error:', e.message));
   res.json({ success: true, data: item });
 });
 
 app.delete('/api/inventory/:id', (req, res) => {
+  const oldItem = (db.data.inventory || []).find(i => i.id === req.params.id);
   const success = db.deleteInventoryItem(req.params.id);
+  if (success && oldItem) {
+    versionHistoryService.recordRevision(db, {
+      actor: getActorName(req),
+      entity: 'inventory',
+      action: 'DELETE',
+      entityId: req.params.id,
+      summary: `Suppression Stock : ${oldItem.produit} (${oldItem.variante || 'Standard'})`,
+      before: { ...oldItem },
+      after: null
+    });
+  }
   res.json({ success });
 });
 
@@ -1859,7 +1950,19 @@ app.post('/api/expenses', (req, res) => {
 });
 
 app.delete('/api/expenses/:id', (req, res) => {
+  const oldExp = (db.getExpenses ? db.getExpenses() : []).find(e => e.id === req.params.id);
   const success = db.deleteExpense(req.params.id);
+  if (success && oldExp) {
+    versionHistoryService.recordRevision(db, {
+      actor: getActorName(req),
+      entity: 'expense',
+      action: 'DELETE',
+      entityId: req.params.id,
+      summary: `Suppression Finance : ${oldExp.type || 'Transaction'} (${oldExp.montant} DH)`,
+      before: { ...oldExp },
+      after: null
+    });
+  }
   res.json({ success });
 });
 
@@ -2601,6 +2704,212 @@ app.post('/api/meta-ads/map-product', (req, res) => {
   }
 });
 
+// ─── 🕘 VERSION HISTORY & ROLLBACK (ADMIN ONLY, AUTO-PRUNED 10/15 DAYS) ───
+app.get('/api/versions', requireAdmin, (req, res) => {
+  try {
+    const pruned = versionHistoryService.pruneAll(db);
+    const settings = db.getSettings();
+    const revisions = (settings.versionHistory || []).map(r => ({
+      id: r.id,
+      timestamp: r.timestamp,
+      actor: r.actor,
+      entity: r.entity,
+      action: r.action,
+      entityId: r.entityId,
+      summary: r.summary,
+      changes: r.changes || [],
+      canRestore: Boolean(r.before || r.action === 'CREATE')
+    }));
+    const snapshots = (settings.versionSnapshots || []).map(s => ({
+      id: s.id,
+      timestamp: s.timestamp,
+      actor: s.actor,
+      auto: s.auto,
+      label: s.label,
+      counts: s.counts || {}
+    }));
+    res.json({
+      success: true,
+      retentionDays: pruned.retentionDays,
+      revisions,
+      snapshots
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post('/api/versions/retention', requireAdmin, (req, res) => {
+  try {
+    const days = Number(req.body?.retentionDays);
+    if (![7, 10, 15, 30].includes(days)) {
+      return res.status(400).json({ success: false, message: 'Durée invalide (7, 10, 15 ou 30 jours).' });
+    }
+    db.updateSettings({ versionRetentionDays: days });
+    const stats = versionHistoryService.pruneAll(db);
+    res.json({ success: true, ...stats, message: `Nettoyage automatique configuré sur ${days} jours.` });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post('/api/versions/snapshot', requireAdmin, (req, res) => {
+  try {
+    const label = String(req.body?.label || '').trim() || 'Point de sauvegarde manuel';
+    const snap = versionHistoryService.createSnapshot(db, {
+      actor: getActorName(req),
+      label,
+      auto: false
+    });
+    res.json({
+      success: true,
+      snapshot: snap ? { id: snap.id, timestamp: snap.timestamp, actor: snap.actor, label: snap.label, counts: snap.counts } : null,
+      message: '📸 Point de sauvegarde créé avec succès !'
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post('/api/versions/restore/:id', requireAdmin, (req, res) => {
+  try {
+    const revId = req.params.id;
+    const settings = db.getSettings();
+    const rev = (settings.versionHistory || []).find(r => r.id === revId);
+    if (!rev) return res.status(404).json({ success: false, message: 'Version introuvable ou expirée.' });
+
+    const actor = getActorName(req);
+    let restoredMsg = '';
+
+    if (rev.entity === 'inventory') {
+      if (rev.action === 'CREATE') {
+        db.deleteInventoryItem(rev.entityId);
+        restoredMsg = `Ajout annulé : ${rev.summary}`;
+      } else if (rev.action === 'DELETE' && rev.before) {
+        db.addInventoryItem(rev.before);
+        restoredMsg = `Article d'inventaire restauré : ${rev.before.produit} (${rev.before.variante || ''})`;
+      } else if (rev.action === 'UPDATE' && rev.before) {
+        const current = (db.data.inventory || []).find(i => i.id === rev.entityId);
+        if (current) {
+          db.updateInventoryItem(rev.entityId, rev.before);
+          versionHistoryService.recordRevision(db, {
+            actor,
+            entity: 'inventory',
+            action: 'UPDATE',
+            entityId: rev.entityId,
+            summary: `↩️ Restauration Stock : ${rev.before.produit} (${rev.before.variante || ''})`,
+            before: current,
+            after: rev.before
+          });
+        } else {
+          db.addInventoryItem(rev.before);
+        }
+        restoredMsg = `Stock restauré à l'état d'avant : ${rev.before.produit} (${rev.before.variante || ''})`;
+      }
+    } else if (rev.entity === 'order') {
+      if (rev.action === 'DELETE' && rev.before) {
+        db.addOrder(rev.before);
+        restoredMsg = `Commande restaurée : ${rev.before.codeSuivi || rev.entityId}`;
+      } else if (rev.action === 'UPDATE' && rev.before) {
+        const current = db.getOrderById(rev.entityId);
+        if (current) {
+          db.updateOrder(rev.entityId, rev.before);
+          versionHistoryService.recordRevision(db, {
+            actor,
+            entity: 'order',
+            action: 'UPDATE',
+            entityId: rev.entityId,
+            summary: `↩️ Restauration Commande ${rev.before.codeSuivi || rev.entityId}`,
+            before: current,
+            after: rev.before
+          });
+        } else {
+          db.addOrder(rev.before);
+        }
+        restoredMsg = `Commande ${rev.before.codeSuivi || rev.entityId} restaurée à l'état précédent !`;
+      }
+    } else if (rev.entity === 'lead') {
+      if (rev.action === 'DELETE' && rev.before) {
+        db.addLead(rev.before);
+        restoredMsg = `Lead restauré : ${rev.before.nom || rev.before.telephone}`;
+      } else if (rev.action === 'UPDATE' && rev.before) {
+        const current = db.getLeadById(rev.entityId);
+        if (current) {
+          db.updateLead(rev.entityId, rev.before);
+          versionHistoryService.recordRevision(db, {
+            actor,
+            entity: 'lead',
+            action: 'UPDATE',
+            entityId: rev.entityId,
+            summary: `↩️ Restauration Lead : ${rev.before.nom || rev.entityId}`,
+            before: current,
+            after: rev.before
+          });
+        } else {
+          db.addLead(rev.before);
+        }
+        restoredMsg = `Lead ${rev.before.nom || ''} restauré à l'état précédent !`;
+      }
+    } else if (rev.entity === 'expense') {
+      if (rev.action === 'DELETE' && rev.before) {
+        db.upsertExpense(rev.before);
+        restoredMsg = `Transaction financière restaurée (${rev.before.montant} DH) !`;
+      }
+    } else {
+      return res.status(400).json({ success: false, message: 'Type de version non restaurable.' });
+    }
+
+    db.logAction('VERSION_RESTORE', `${actor} a restauré : ${restoredMsg}`);
+    res.json({ success: true, message: `↩️ ${restoredMsg}` });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post('/api/versions/snapshot/:id/restore', requireAdmin, (req, res) => {
+  try {
+    const snapId = req.params.id;
+    const scope = String(req.body?.scope || 'inventory'); // 'inventory' | 'expenses'
+    const settings = db.getSettings();
+    const snap = (settings.versionSnapshots || []).find(s => s.id === snapId);
+    if (!snap || !snap.data) {
+      return res.status(404).json({ success: false, message: 'Point de sauvegarde introuvable.' });
+    }
+
+    const actor = getActorName(req);
+    // Safety net: snapshot current state before rolling back!
+    versionHistoryService.createSnapshot(db, {
+      actor,
+      label: `Auto-sauvegarde avant restauration (${snap.label})`,
+      auto: true
+    });
+
+    let count = 0;
+    if (scope === 'inventory' && Array.isArray(snap.data.inventory)) {
+      for (const item of snap.data.inventory) {
+        const exists = (db.data.inventory || []).find(i => i.id === item.id);
+        if (exists) db.updateInventoryItem(item.id, item);
+        else db.addInventoryItem(item);
+        count++;
+      }
+    } else if (scope === 'expenses' && Array.isArray(snap.data.expenses)) {
+      for (const exp of snap.data.expenses) {
+        db.upsertExpense(exp);
+        count++;
+      }
+    }
+
+    db.logAction('SNAPSHOT_RESTORE', `${actor} a restauré le snapshot "${snap.label}" (${scope}: ${count} éléments).`);
+    res.json({
+      success: true,
+      count,
+      message: `↩️ Snapshot "${snap.label}" restauré (${count} éléments dans ${scope === 'inventory' ? 'Inventaire' : 'Finances'}) ! Une sauvegarde de sécurité a été créée avant.`
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // ─── STATIC FRONTEND SERVING ────────────────────────────────
 const clientDist = path.resolve(__dirname, '..', 'client', 'dist');
 app.use(express.static(clientDist));
@@ -2652,6 +2961,23 @@ setInterval(async () => {
     console.error('Meta Ads auto-sync error:', e.message);
   }
 }, 60 * 60 * 1000);
+
+// Daily automatic lightweight Snapshot + 12h auto-pruning (10/15 days retention)
+setInterval(() => {
+  try {
+    versionHistoryService.pruneAll(db);
+  } catch (e) {
+    console.error('Version prune error:', e.message);
+  }
+}, 12 * 60 * 60 * 1000);
+
+setInterval(() => {
+  try {
+    versionHistoryService.createSnapshot(db, { actor: 'Système', auto: true });
+  } catch (e) {
+    console.error('Daily snapshot error:', e.message);
+  }
+}, 24 * 60 * 60 * 1000);
 
 // Check Meta Ads Token expiration every 6 hours and send WhatsApp alert if <= 7d / <= 2d / expired
 setInterval(async () => {
