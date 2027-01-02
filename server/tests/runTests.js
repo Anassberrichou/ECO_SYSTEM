@@ -3,6 +3,11 @@ const { createAuthMiddleware } = require('../middleware/auth');
 const { parseLeadMessage } = require('../services/leadParser');
 const versionHistoryService = require('../services/versionHistoryService');
 const aiAdvisorService = require('../services/aiAdvisorService');
+const {
+  useSupabaseAuthState,
+  hasSupabaseAuthSession,
+  clearSupabaseAuthState
+} = require('../services/supabaseAuthState');
 
 let passed = 0;
 function test(name, fn) {
@@ -285,3 +290,55 @@ test('aiAdvisorService.analyzeBusiness detects burning ad, low stock, unscanned 
 });
 
 console.log(`\n🎉 ${passed} tests passed!`);
+
+// ─── 7. Async Test: Supabase Baileys Auth State ─────────────────────────────
+(async () => {
+  try {
+    const store = new Map();
+    const mockPrisma = {
+      async $executeRawUnsafe(sql, ...params) {
+        if (sql.includes('INSERT INTO "wa_auth_keys"')) {
+          store.set(`${params[0]}::${params[1]}`, params[2]);
+        } else if (sql.includes('DELETE FROM "wa_auth_keys"') && params.length === 2) {
+          store.delete(`${params[0]}::${params[1]}`);
+        } else if (sql.includes('DELETE FROM "wa_auth_keys"') && params.length === 1) {
+          for (const k of [...store.keys()]) {
+            if (k.startsWith(`${params[0]}::`)) store.delete(k);
+          }
+        }
+      },
+      async $queryRawUnsafe(sql, storeId) {
+        const rows = [];
+        for (const [k, v] of store.entries()) {
+          if (k.startsWith(`${storeId}::`)) {
+            const key = k.slice(storeId.length + 2);
+            if (!sql.includes("= 'creds'") || key === 'creds') {
+              rows.push({ key, value: v });
+            }
+          }
+        }
+        return rows;
+      }
+    };
+
+    assert.strictEqual(await hasSupabaseAuthSession(mockPrisma, 'st1'), false);
+    const { state, saveCreds } = await useSupabaseAuthState(mockPrisma, 'st1');
+    await saveCreds();
+    assert.strictEqual(await hasSupabaseAuthSession(mockPrisma, 'st1'), true);
+
+    const buf = Buffer.from([1, 2, 3, 4]);
+    await state.keys.set({ 'pre-key': { '1': { keyPair: { public: buf } } } });
+    // Reload fresh state from mock Supabase to verify persistence & BufferJSON revival
+    const reloaded = await useSupabaseAuthState(mockPrisma, 'st1');
+    const fetched = await reloaded.state.keys.get('pre-key', ['1']);
+    assert.ok(Buffer.isBuffer(fetched['1'].keyPair.public), 'Should revive Buffer via BufferJSON');
+    assert.deepStrictEqual(fetched['1'].keyPair.public, buf);
+
+    await clearSupabaseAuthState(mockPrisma, 'st1');
+    assert.strictEqual(await hasSupabaseAuthSession(mockPrisma, 'st1'), false);
+    console.log('✅ PASS: supabaseAuthState persists creds & Buffer keys across restarts and clears cleanly');
+  } catch (err) {
+    console.error('❌ FAIL: supabaseAuthState', err.stack || err.message);
+    process.exitCode = 1;
+  }
+})();

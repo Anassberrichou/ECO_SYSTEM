@@ -36,8 +36,7 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const crypto = require('crypto');
 
-// Initialiser le WhatsApp Gateway Local (Baileys) au démarrage
-whatsappService.local.init().catch(e => console.error('Error initializing Local WhatsApp:', e));
+// WhatsApp Gateway Local (Baileys) sera initialisé après db.init() avec Supabase auth state
 
 // ─── LEADS GROUP PARSER HOOK ──────────────────────────────────────────────
 const { parseLeadMessage } = require('./services/leadParser');
@@ -2472,6 +2471,12 @@ setInterval(async () => {
       setTimeout(() => db.init().catch(e => console.error('⚠️ Retry db.init() failed:', e.message)), 5000);
     }
   }
+
+  // Bind Supabase Prisma client to WhatsApp Baileys so session persists across Railway deploys without a Volume
+  if (db.prisma && typeof whatsappService.local.setPrisma === 'function') {
+    whatsappService.local.setPrisma(db.prisma, process.env.STORE_ID || 'store_default_primary');
+  }
+  whatsappService.local.init().catch(e => console.error('Error initializing Local WhatsApp:', e));
 
   app.listen(PORT, () => {
     console.log(`🚀 Maberr COD Pro server running on http://localhost:${PORT}`);

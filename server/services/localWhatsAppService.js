@@ -8,11 +8,19 @@ const {
   DisconnectReason,
   fetchLatestWaWebVersion
 } = require('@whiskeysockets/baileys');
+const {
+  useSupabaseAuthState,
+  hasSupabaseAuthSession,
+  clearSupabaseAuthState
+} = require('./supabaseAuthState');
 const { parseLeadMessage } = require('./leadParser');
 
 class LocalWhatsAppService {
   constructor() {
     this.sock = null;
+    this.prisma = null;
+    this.storeId = process.env.STORE_ID || 'store_default_primary';
+    this.authStorageMode = 'local'; // 'supabase' | 'local'
     this.status = 'DISCONNECTED'; // 'DISCONNECTED' | 'SCAN_QR' | 'CONNECTING' | 'CONNECTED'
     this.qrCode = null; // Data URL string (image/png)
     this.phoneNumber = null;
@@ -77,22 +85,36 @@ class LocalWhatsAppService {
     return `https://wa.me/${formatted}?text=${encodeURIComponent(message)}`;
   }
 
+  setPrisma(prisma, storeId) {
+    this.prisma = prisma || null;
+    if (storeId) this.storeId = storeId;
+  }
+
   getStatus() {
     return {
       status: this.status,
       qrCode: this.qrCode,
       phoneNumber: this.phoneNumber,
-      connected: this.status === 'CONNECTED'
+      connected: this.status === 'CONNECTED',
+      storage: this.authStorageMode
     };
   }
 
   /**
-   * Auto initialize on server boot if previous valid session exists
+   * Auto initialize on server boot if previous valid session exists (Supabase first, then local disk)
    */
   async init() {
+    if (this.prisma) {
+      const hasDbSession = await hasSupabaseAuthSession(this.prisma, this.storeId);
+      if (hasDbSession) {
+        console.log('🔄 [WhatsApp Local] Session Supabase détectée, reconnexion automatique...');
+        await this.connect();
+        return;
+      }
+    }
     const credsPath = path.join(this.authFolder, 'creds.json');
     if (fs.existsSync(credsPath)) {
-      console.log('🔄 [WhatsApp Local] Session existante détectée, reconnexion automatique...');
+      console.log('🔄 [WhatsApp Local] Session locale détectée, reconnexion automatique...');
       await this.connect();
     }
   }
@@ -106,11 +128,25 @@ class LocalWhatsAppService {
     this.status = 'CONNECTING';
 
     try {
-      if (!fs.existsSync(this.authFolder)) {
-        fs.mkdirSync(this.authFolder, { recursive: true });
+      let authBundle;
+      if (this.prisma) {
+        try {
+          authBundle = await useSupabaseAuthState(this.prisma, this.storeId);
+          this.authStorageMode = 'supabase';
+          console.log('☁️ [WhatsApp Local] Stockage session activé sur Supabase PostgreSQL.');
+        } catch (dbErr) {
+          console.error('⚠️ [WhatsApp Local] Fallback stockage local (erreur Supabase auth):', dbErr.message);
+        }
+      }
+      if (!authBundle) {
+        if (!fs.existsSync(this.authFolder)) {
+          fs.mkdirSync(this.authFolder, { recursive: true });
+        }
+        authBundle = await useMultiFileAuthState(this.authFolder);
+        this.authStorageMode = 'local';
       }
 
-      const { state, saveCreds } = await useMultiFileAuthState(this.authFolder);
+      const { state, saveCreds } = authBundle;
       const { version } = await fetchLatestWaWebVersion({}).catch(() => ({ version: [2, 3000, 1057620564] }));
 
       this.sock = makeWASocket({
@@ -315,6 +351,9 @@ class LocalWhatsAppService {
   }
 
   clearAuth() {
+    if (this.prisma) {
+      clearSupabaseAuthState(this.prisma, this.storeId).catch(() => {});
+    }
     try {
       if (fs.existsSync(this.authFolder)) {
         fs.rmSync(this.authFolder, { recursive: true, force: true });
