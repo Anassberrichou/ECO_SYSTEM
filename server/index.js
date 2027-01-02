@@ -3089,6 +3089,41 @@ app.post('/api/versions/snapshot/:id/restore', requireAdmin, (req, res) => {
   }
 });
 
+// ─── 💾 FULL SYSTEM BACKUP EXPORT (ADMIN ONLY) ──────────────
+app.get('/api/backup/full', requireAdmin, (req, res) => {
+  try {
+    const leads = db.getLeads ? db.getLeads() : [];
+    const orders = db.getOrders ? db.getOrders() : [];
+    const inventory = db.getInventoryWithCalculations ? db.getInventoryWithCalculations() : (db.data.inventory || []);
+    const expenses = db.getExpenses ? db.getExpenses() : [];
+    const products = typeof db.getProducts === 'function' ? db.getProducts() : (db.data.products || []);
+    const users = typeof db.getUsers === 'function' ? db.getUsers(false) : [];
+
+    res.json({
+      success: true,
+      exportedAt: new Date().toISOString(),
+      counts: {
+        leads: leads.length,
+        orders: orders.length,
+        inventory: inventory.length,
+        expenses: expenses.length,
+        products: products.length,
+        users: users.length
+      },
+      data: {
+        leads,
+        orders,
+        inventory,
+        expenses,
+        products,
+        users
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // ─── STATIC FRONTEND SERVING ────────────────────────────────
 const clientDist = path.resolve(__dirname, '..', 'client', 'dist');
 app.use(express.static(clientDist));

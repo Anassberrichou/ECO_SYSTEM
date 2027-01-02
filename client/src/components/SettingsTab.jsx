@@ -470,7 +470,7 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
           }`}
         >
           <FileText className="w-3.5 h-3.5" />
-          <span>Import Google Sheet</span>
+          <span>Import / Export & Backup</span>
         </button>
 
         <button

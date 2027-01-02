@@ -1,11 +1,12 @@
 // ─── Export Utilities ─── CSV exports for Orders, Inventory, Clients ───
 
 export function exportToCSV(data, filename, columns) {
-  const headers = columns.map(c => c.label).join(',');
+  const headers = columns.map(c => `"${String(c.label || '').replace(/"/g, '""')}"`).join(',');
   const rows = data.map(row =>
     columns.map(c => {
-      const val = row[c.key] ?? '';
-      return typeof val === 'string' && (val.includes(',') || val.includes('"'))
+      const raw = typeof c.value === 'function' ? c.value(row) : (row[c.key] ?? '');
+      const val = String(raw ?? '');
+      return (val.includes(',') || val.includes('"') || val.includes('\n') || val.includes('\r'))
         ? `"${val.replace(/"/g, '""')}"`
         : val;
     }).join(',')
@@ -22,18 +23,61 @@ export function exportToCSV(data, filename, columns) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-export function exportOrdersToCSV(orders) {
-  exportToCSV(orders, 'commandes_maberr', [
+export function exportOrdersToCSV(orders, filename = 'commandes_complet') {
+  exportToCSV(orders, filename, [
+    { key: 'date', label: 'Date' },
     { key: 'codeSuivi', label: 'Code Suivi' },
-    { key: 'destinataire', label: 'Client' },
+    { key: 'destinataire', label: 'Destinataire' },
     { key: 'telephone', label: 'Téléphone' },
     { key: 'ville', label: 'Ville' },
+    { key: 'adresse', label: 'Adresse' },
     { key: 'marchandise', label: 'Produit' },
-    { key: 'montantCOD', label: 'Montant COD (DH)' },
+    { key: 'variante', label: 'Variante' },
+    { key: 'quantite', label: 'Quantité' },
     { key: 'prix', label: 'Prix (DH)' },
-    { key: 'statutLabel', label: 'Statut' },
+    { key: 'montantCOD', label: 'Montant COD (DH)' },
+    { key: 'transporteur', label: 'Transporteur' },
+    { key: 'agent', label: 'Agent' },
     { key: 'confirmation', label: 'Confirmation' },
-    { key: 'dateEnvoi', label: 'Date Envoi' },
+    { key: 'statut', label: 'Statut Code' },
+    { key: 'statutLabel', label: 'Statut Livraison' },
+    { key: 'echange', label: 'Échange', value: r => (r.echange ? 'Oui' : 'Non') },
+    { key: 'commentaire', label: 'Commentaire' },
+    { key: 'importedFromSheet', label: 'Importé Sheet', value: r => (r.importedFromSheet ? 'Oui' : 'Non') },
+    { key: 'createdAt', label: 'Date Création' },
+  ]);
+}
+
+export function exportLeadsCompleteToCSV(leads, filename = 'leads_complet') {
+  exportToCSV(leads, filename, [
+    { key: 'date', label: 'Date' },
+    { key: 'nom', label: 'Nom Client' },
+    { key: 'telephone', label: 'Téléphone' },
+    { key: 'ville', label: 'Ville' },
+    { key: 'adresse', label: 'Adresse' },
+    { key: 'produit', label: 'Produit' },
+    { key: 'variante', label: 'Variante' },
+    { key: 'quantite', label: 'Quantité' },
+    { key: 'prix', label: 'Prix (DH)' },
+    { key: 'source', label: 'Source' },
+    { key: 'agent', label: 'Agent' },
+    { key: 'transporteur', label: 'Transporteur' },
+    { key: 'confirmation', label: 'Confirmation' },
+    { key: 'isDuplicate', label: 'Doublon', value: r => (r.isDuplicate ? 'Oui' : 'Non') },
+    { key: 'orderCode', label: 'Code Commande' },
+    { key: 'commentaire', label: 'Commentaire' },
+    { key: 'createdAt', label: 'Date Création' },
+  ]);
+}
+
+export function exportExpensesCompleteToCSV(expenses, filename = 'finances_complet') {
+  exportToCSV(expenses, filename, [
+    { key: 'date', label: 'Date' },
+    { key: 'type', label: 'Catégorie' },
+    { key: 'produit', label: 'Produit' },
+    { key: 'source', label: 'Source' },
+    { key: 'montant', label: 'Montant (DH)' },
+    { key: 'description', label: 'Description' },
     { key: 'createdAt', label: 'Date Création' },
   ]);
 }

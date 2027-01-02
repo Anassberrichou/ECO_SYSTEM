@@ -637,6 +637,11 @@ export async function restoreVersionSnapshot(id, scope = 'inventory') {
   return res.json();
 }
 
+export async function fetchFullBackup() {
+  const res = await authFetch(`${API_BASE}/backup/full`);
+  return res.json();
+}
+
 export async function mapMetaCampaignProduct(campaignId, produit) {
   const res = await authFetch(`${API_BASE}/meta-ads/map-product`, {
     method: 'POST',
