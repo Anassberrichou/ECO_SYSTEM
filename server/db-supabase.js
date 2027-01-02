@@ -373,68 +373,59 @@ class SupabaseDatabase {
   updateSettings(newSettings) {
     this.data.settings = { ...this.data.settings, ...newSettings };
     const s = this.data.settings;
+    const {
+      maberrApiToken,
+      maberrBaseUrl,
+      autoSyncMaberr,
+      syncIntervalMinutes,
+      greenApiInstanceId,
+      greenApiToken,
+      whatsappTemplates,
+      ...extraFields
+    } = s;
+
+    const extraConfig = {
+      ...extraFields,
+      leadsGroupName: s.leadsGroupName || 'Leads Sneakers',
+      autoWhatsAppOnStatus: s.autoWhatsAppOnStatus !== false,
+      autoWhatsAppOnLeadStatus: s.autoWhatsAppOnLeadStatus !== false,
+      autoSendMaberrOnValidate: s.autoSendMaberrOnValidate !== false,
+      enableGoogleSheetSync: Boolean(s.enableGoogleSheetSync),
+      googleSheetWebhookUrl: s.googleSheetWebhookUrl || '',
+      forcelogApiToken: s.forcelogApiToken || '',
+      forcelogBaseUrl: s.forcelogBaseUrl || 'https://api.forcelog.ma/customer',
+      forcelogPickupPhone: s.forcelogPickupPhone || '',
+      forcelogPickupCity: s.forcelogPickupCity || '',
+      forcelogPickupAddress: s.forcelogPickupAddress || '',
+      defaultTransporteur: s.defaultTransporteur || 'maberr',
+      dailyReportEnabled: Boolean(s.dailyReportEnabled),
+      dailyReportHour: s.dailyReportHour || '22:00',
+      dailyReportPhones: s.dailyReportPhones || '',
+      productCodePrefixes: s.productCodePrefixes || {},
+      agentCodeVault: s.agentCodeVault || {},
+      agentAllowedProducts: s.agentAllowedProducts || {},
+      deliveryNotes: Array.isArray(s.deliveryNotes) ? s.deliveryNotes : [],
+      versionRetentionDays: Number(s.versionRetentionDays) || 15,
+      versionHistory: Array.isArray(s.versionHistory) ? s.versionHistory : [],
+      versionSnapshots: Array.isArray(s.versionSnapshots) ? s.versionSnapshots : []
+    };
+
+    const payload = {
+      maberrApiToken: maberrApiToken || null,
+      maberrBaseUrl: maberrBaseUrl || 'https://maberr.ma/apiclient',
+      autoSyncMaberr: autoSyncMaberr !== false,
+      syncIntervalMinutes: Number(syncIntervalMinutes) || 30,
+      greenApiInstanceId: greenApiInstanceId || null,
+      greenApiToken: greenApiToken || null,
+      whatsappTemplates: whatsappTemplates || {},
+      extraConfig
+    };
+
     this._persist('updateSettings', () =>
       this.prisma.storeSettings.upsert({
         where: { storeId: STORE_ID },
-        update: {
-          maberrApiToken: s.maberrApiToken || null,
-          maberrBaseUrl: s.maberrBaseUrl || 'https://maberr.ma/apiclient',
-          autoSyncMaberr: s.autoSyncMaberr !== false,
-          syncIntervalMinutes: Number(s.syncIntervalMinutes) || 30,
-          greenApiInstanceId: s.greenApiInstanceId || null,
-          greenApiToken: s.greenApiToken || null,
-          whatsappTemplates: s.whatsappTemplates || {},
-          extraConfig: {
-            leadsGroupName: s.leadsGroupName || 'Leads Sneakers',
-            autoWhatsAppOnStatus: s.autoWhatsAppOnStatus !== false,
-            autoWhatsAppOnLeadStatus: s.autoWhatsAppOnLeadStatus !== false,
-            autoSendMaberrOnValidate: s.autoSendMaberrOnValidate !== false,
-            enableGoogleSheetSync: Boolean(s.enableGoogleSheetSync),
-            googleSheetWebhookUrl: s.googleSheetWebhookUrl || '',
-            forcelogApiToken: s.forcelogApiToken || '',
-            forcelogBaseUrl: s.forcelogBaseUrl || 'https://api.forcelog.ma/customer',
-            forcelogPickupPhone: s.forcelogPickupPhone || '',
-            forcelogPickupCity: s.forcelogPickupCity || '',
-            forcelogPickupAddress: s.forcelogPickupAddress || '',
-            defaultTransporteur: s.defaultTransporteur || 'maberr',
-            dailyReportEnabled: Boolean(s.dailyReportEnabled),
-            dailyReportHour: s.dailyReportHour || '22:00',
-            dailyReportPhones: s.dailyReportPhones || '',
-            productCodePrefixes: s.productCodePrefixes || {},
-            agentCodeVault: s.agentCodeVault || {},
-            deliveryNotes: Array.isArray(s.deliveryNotes) ? s.deliveryNotes : []
-          }
-        },
-        create: {
-          storeId: STORE_ID,
-          maberrApiToken: s.maberrApiToken || null,
-          maberrBaseUrl: s.maberrBaseUrl || 'https://maberr.ma/apiclient',
-          autoSyncMaberr: s.autoSyncMaberr !== false,
-          syncIntervalMinutes: Number(s.syncIntervalMinutes) || 30,
-          greenApiInstanceId: s.greenApiInstanceId || null,
-          greenApiToken: s.greenApiToken || null,
-          whatsappTemplates: s.whatsappTemplates || {},
-          extraConfig: {
-            leadsGroupName: s.leadsGroupName || 'Leads Sneakers',
-            autoWhatsAppOnStatus: s.autoWhatsAppOnStatus !== false,
-            autoWhatsAppOnLeadStatus: s.autoWhatsAppOnLeadStatus !== false,
-            autoSendMaberrOnValidate: s.autoSendMaberrOnValidate !== false,
-            enableGoogleSheetSync: Boolean(s.enableGoogleSheetSync),
-            googleSheetWebhookUrl: s.googleSheetWebhookUrl || '',
-            forcelogApiToken: s.forcelogApiToken || '',
-            forcelogBaseUrl: s.forcelogBaseUrl || 'https://api.forcelog.ma/customer',
-            forcelogPickupPhone: s.forcelogPickupPhone || '',
-            forcelogPickupCity: s.forcelogPickupCity || '',
-            forcelogPickupAddress: s.forcelogPickupAddress || '',
-            defaultTransporteur: s.defaultTransporteur || 'maberr',
-            dailyReportEnabled: Boolean(s.dailyReportEnabled),
-            dailyReportHour: s.dailyReportHour || '22:00',
-            dailyReportPhones: s.dailyReportPhones || '',
-            productCodePrefixes: s.productCodePrefixes || {},
-            agentCodeVault: s.agentCodeVault || {},
-            deliveryNotes: Array.isArray(s.deliveryNotes) ? s.deliveryNotes : []
-          }
-        }
+        update: payload,
+        create: { storeId: STORE_ID, ...payload }
       })
     );
     return this.data.settings;
