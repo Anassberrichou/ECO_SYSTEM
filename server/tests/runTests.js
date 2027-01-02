@@ -265,7 +265,8 @@ test('aiAdvisorService.analyzeBusiness detects burning ad, low stock, unscanned 
     ],
     getInventory: () => [
       { id: 'i1', produit: 'ASICS', variante: 'Rouge/42', stockActuel: 2, prixVente: 440, coutAchat: 240, leadsReserve: 2 },
-      { id: 'i2', produit: 'RMAX', variante: 'Noir/40', stockActuel: 0, prixVente: 380, coutAchat: 200, leadsReserve: 1 }
+      { id: 'i2', produit: 'RMAX', variante: 'Noir/40', stockActuel: 0, prixVente: 380, coutAchat: 200, leadsReserve: 1 },
+      { id: 'i3', produit: 'RMAX', variante: 'Noir/41', stockActuel: 0, prixVente: 380, coutAchat: 200, leadsReserve: 3 }
     ],
     getExpenses: () => [],
     getUsers: () => [agentAsics]
@@ -274,7 +275,9 @@ test('aiAdvisorService.analyzeBusiness detects burning ad, low stock, unscanned 
   const result = aiAdvisorService.analyzeBusiness(aiMockDb, { periodDays: 30 });
   assert.ok(result.healthScore >= 0 && result.healthScore <= 100);
   assert.ok(result.decisions.some(d => d.decisionType === 'STOP_OR_REDUCE_AD'), 'Should flag burning ad');
-  assert.ok(result.decisions.some(d => d.decisionType === 'RESTOCK_NOW'), 'Should flag low/OOS stock');
+  const oosCard = result.decisions.find(d => d.id === 'stock-oos-grouped');
+  assert.ok(oosCard, 'Should group all OOS variants into 1 card');
+  assert.strictEqual(oosCard.items.length, 2, 'Grouped OOS card should contain both OOS variants');
   const unscanned = result.decisions.find(d => d.decisionType === 'SCAN_RETURNS');
   assert.ok(unscanned, 'Should detect unscanned RECU_PAR_CLIENT return');
   assert.strictEqual(unscanned.status, 'applied', 'Should preserve saved decision state');

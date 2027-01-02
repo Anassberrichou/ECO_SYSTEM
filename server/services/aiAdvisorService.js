@@ -528,18 +528,28 @@ function analyzeBusiness(db, { periodDays = 30 } = {}) {
       };
     });
 
-  // ─── BUILD ACTIONABLE DECISIONS ─────────────────────────────────────────
+  // ─── BUILD GROUPED, HIGH-SIGNAL ACTIONABLE DECISIONS ────────────────────
+  // Every category groups similar items into ONE clean card (no spam!)
   const rawDecisions = [];
   const pushDecision = (d) => {
     const saved = decisionStates[d.id];
     rawDecisions.push({
       ...d,
+      items: Array.isArray(d.items) ? d.items : [],
       status: saved?.status || 'pending',
       updatedAt: saved?.updatedAt || null
     });
   };
 
-  // 1) META ADS DECISIONS
+  // 1) META ADS DECISIONS (grouped by action type)
+  const oosAdItems = [];
+  let oosWeeklyWaste = 0;
+  const burnAdItems = [];
+  let burnTotalSpend = 0;
+  const scaleAdItems = [];
+  let scaleGainEst = 0;
+  const seenScaleProd = new Set();
+
   for (const camp of campaignList) {
     const spend = Math.round(Number(camp.spendMad) || 0);
     if (spend <= 0) continue;
@@ -551,55 +561,92 @@ function analyzeBusiness(db, { periodDays = 30 } = {}) {
     const statusUpper = String(camp.status || '').toUpperCase();
     const isActiveCamp = !statusUpper || statusUpper === 'ACTIVE';
 
-    // Campaign active on Out-of-Stock product
     if (isActiveCamp && prodName && prodStock !== null && prodStock <= 0) {
-      pushDecision({
-        id: `ads-oos-${slugify(camp.campaignId || camp.campaignName)}`,
-        priority: 'critical',
-        category: 'meta_ads',
-        decisionType: 'PAUSE_OOS_AD',
-        actionLabel: '⏸️ Mettre en pause Ads (Stock 0)',
-        title: `Campagne "${camp.campaignName}" tourne sur ${prodName} en rupture !`,
-        reason: `${spend} DH dépensés sur la période alors que le stock restant de ${prodName} est à 0.`,
-        estimatedImpact: `Économie immédiate d'environ ${Math.round(spend / Math.max(1, days) * 7)} DH / semaine gaspillés.`,
-        targetTab: 'meta_ads'
+      oosWeeklyWaste += Math.round((spend / Math.max(1, days)) * 7);
+      oosAdItems.push({
+        label: camp.campaignName,
+        metric: `${spend} DH`,
+        sub: `${prodName} • Stock 0`
       });
       continue;
     }
 
-    // Burning campaign (spend >= 150 DH with 0 delivered or CPA > 150 DH)
     const deliveredForCamp = pStat?.delivered || 0;
     const cpaEst = deliveredForCamp > 0 ? Math.round(spend / deliveredForCamp) : null;
     if (spend >= 150 && (deliveredForCamp === 0 || (cpaEst !== null && cpaEst > 150))) {
-      pushDecision({
-        id: `ads-burn-${slugify(camp.campaignId || camp.campaignName)}`,
-        priority: 'critical',
-        category: 'meta_ads',
-        decisionType: 'STOP_OR_REDUCE_AD',
-        actionLabel: '🛑 Couper / Réduire le budget',
-        title: `"${camp.campaignName}" consomme trop sans rentabilité`,
-        reason: deliveredForCamp === 0
-          ? `${spend} DH dépensés avec 0 commande livrée${prodName ? ` (${prodName})` : ''}.`
-          : `${spend} DH dépensés pour ${deliveredForCamp} livraison(s) → CPA Livré ≈ ${cpaEst} DH (> 150 DH).`,
-        estimatedImpact: `Stopper la perte : jusqu'à ${Math.round(spend * 0.6)} DH économisables sur la prochaine période.`,
-        targetTab: 'meta_ads'
+      burnTotalSpend += spend;
+      burnAdItems.push({
+        label: camp.campaignName,
+        metric: `${spend} DH`,
+        sub: deliveredForCamp === 0 ? '0 livraison' : `CPA ${cpaEst} DH`
       });
     } else if (pStat && pStat.roas !== null && pStat.roas >= 3 && (prodStock === null || prodStock > 5) && spend >= 50) {
-      pushDecision({
-        id: `ads-scale-${slugify(prodName)}`,
-        priority: 'opportunity',
-        category: 'meta_ads',
-        decisionType: 'SCALE_AD',
-        actionLabel: '🚀 Scaler le budget (+20%)',
-        title: `${prodName} performant (ROAS ${pStat.roas}x) — prêt à scaler`,
-        reason: `${pStat.delivered} livraisons, CA ${pStat.caLivre} DH pour ${pStat.adsSpendMad} DH d'Ads (Profit estimé: +${pStat.profitNet} DH).`,
-        estimatedImpact: `Potentiel +${Math.round(Math.max(0, pStat.profitNet) * 0.2)} DH de profit net avec +20% de budget.`,
-        targetTab: 'meta_ads'
-      });
+      const spKey = normStr(prodName);
+      if (!seenScaleProd.has(spKey)) {
+        seenScaleProd.add(spKey);
+        scaleGainEst += Math.round(Math.max(0, pStat.profitNet) * 0.2);
+        scaleAdItems.push({
+          label: prodName,
+          metric: `ROAS ${pStat.roas}x`,
+          sub: `+${pStat.profitNet} DH net`
+        });
+      }
     }
   }
 
-  // 2) STOCK & RUPTURE DECISIONS
+  if (oosAdItems.length > 0) {
+    pushDecision({
+      id: 'ads-oos-grouped',
+      priority: 'critical',
+      category: 'meta_ads',
+      decisionType: 'PAUSE_OOS_AD',
+      actionLabel: `⏸️ Mettre en pause (${oosAdItems.length})`,
+      title: `${oosAdItems.length} campagne(s) active(s) sur stock épuisé`,
+      reason: `Budget dépensé sur des produits à 0 stock.`,
+      estimatedImpact: `~${oosWeeklyWaste} DH/semaine économisés`,
+      targetTab: 'meta_ads',
+      items: oosAdItems
+    });
+  }
+
+  if (burnAdItems.length > 0) {
+    pushDecision({
+      id: 'ads-burn-grouped',
+      priority: 'critical',
+      category: 'meta_ads',
+      decisionType: 'STOP_OR_REDUCE_AD',
+      actionLabel: `🛑 Couper / Réduire (${burnAdItems.length})`,
+      title: `${burnAdItems.length} campagne(s) non rentable(s)`,
+      reason: `${burnTotalSpend} DH dépensés avec CPA trop élevé ou 0 livraison.`,
+      estimatedImpact: `Jusqu'à ${Math.round(burnTotalSpend * 0.6)} DH économisables`,
+      targetTab: 'meta_ads',
+      items: burnAdItems
+    });
+  }
+
+  if (scaleAdItems.length > 0) {
+    pushDecision({
+      id: 'ads-scale-grouped',
+      priority: 'opportunity',
+      category: 'meta_ads',
+      decisionType: 'SCALE_AD',
+      actionLabel: `🚀 Scaler +20% (${scaleAdItems.length})`,
+      title: `${scaleAdItems.length} produit(s) gagnant(s) prêt(s) à scaler`,
+      reason: `ROAS ≥ 3x et stock disponible.`,
+      estimatedImpact: `+${scaleGainEst} DH profit estimé`,
+      targetTab: 'meta_ads',
+      items: scaleAdItems
+    });
+  }
+
+  // 2) STOCK & RUPTURE DECISIONS (1 grouped card for Ruptures, 1 grouped card for Stock Bas)
+  const oosStockItems = [];
+  let oosTotalOrder = 0;
+  let oosReserveTotal = 0;
+  let oosCaBlocked = 0;
+  const lowStockItems = [];
+  let lowTotalOrder = 0;
+
   for (const item of inventory) {
     const prod = String(item?.produit || '').trim();
     const variant = String(item?.variante || '').trim();
@@ -612,37 +659,58 @@ function analyzeBusiness(db, { periodDays = 30 } = {}) {
     const dailyVelocity = sold14d / 14;
     const daysLeft = dailyVelocity > 0 ? Math.floor(stockActuel / dailyVelocity) : null;
     const suggestedOrder = Math.max(10, Math.ceil(Math.max(dailyVelocity, 0.5) * 14 + reserveQty - Math.max(0, stockActuel)));
+    const label = `${prod}${variant ? ` • ${variant}` : ''}`;
 
     if (stockActuel <= 0 && (reserveQty > 0 || sold14d > 0)) {
-      pushDecision({
-        id: `stock-oos-${slugify(`${prod}_${variant}`)}`,
-        priority: 'critical',
-        category: 'stock',
-        decisionType: 'RESTOCK_NOW',
-        actionLabel: `📦 Réapprovisionner d'urgence (+${suggestedOrder})`,
-        title: `Rupture de stock : ${prod} ${variant}`.trim(),
-        reason: `Stock actuel: ${stockActuel} | ${reserveQty} lead(s) en Réserve | ${sold14d} vente(s) sur 14j.`,
-        estimatedImpact: reserveQty > 0
-          ? `Débloquer ${reserveQty} lead(s) en attente (~${Math.round(reserveQty * (Number(item?.prixVente) || 0))} DH de CA potentiel).`
-          : `Éviter de perdre les ventes quotidiennes (${dailyVelocity.toFixed(1)}/jour).`,
-        targetTab: 'inventory'
+      oosTotalOrder += suggestedOrder;
+      oosReserveTotal += reserveQty;
+      oosCaBlocked += Math.round(reserveQty * (Number(item?.prixVente) || 0));
+      oosStockItems.push({
+        label,
+        metric: `+${suggestedOrder} pcs`,
+        sub: reserveQty > 0 ? `${reserveQty} en réserve` : `${sold14d} ventes/14j`
       });
     } else if (stockActuel > 0 && ((daysLeft !== null && daysLeft <= 5) || stockActuel <= 3)) {
-      pushDecision({
-        id: `stock-low-${slugify(`${prod}_${variant}`)}`,
-        priority: 'warning',
-        category: 'stock',
-        decisionType: 'RESTOCK_NOW',
-        actionLabel: `📦 Commander +${suggestedOrder} unités`,
-        title: `Stock bas : ${prod} ${variant}`.trim(),
-        reason: `Il reste ${stockActuel} unité(s)${daysLeft !== null ? ` (~${daysLeft} jour(s) restant au rythme actuel de ${sold14d} ventes/14j)` : ''}${reserveQty > 0 ? `, dont ${reserveQty} réservé(s)` : ''}.`,
-        estimatedImpact: `Éviter la rupture avant le réapprovisionnement.`,
-        targetTab: 'inventory'
+      lowTotalOrder += suggestedOrder;
+      lowStockItems.push({
+        label,
+        metric: `Reste ${stockActuel}`,
+        sub: daysLeft !== null ? `~${daysLeft}j • cmd +${suggestedOrder}` : `cmd +${suggestedOrder}`
       });
     }
   }
 
-  // 3) RETURNS DECISIONS (Unscanned carrier returns & Stuck RETURN_REQUESTED)
+  if (oosStockItems.length > 0) {
+    pushDecision({
+      id: 'stock-oos-grouped',
+      priority: 'critical',
+      category: 'stock',
+      decisionType: 'RESTOCK_NOW',
+      actionLabel: `📦 Commander +${oosTotalOrder} pcs`,
+      title: `Rupture de stock sur ${oosStockItems.length} variante(s)`,
+      reason: oosReserveTotal > 0 ? `${oosReserveTotal} lead(s) bloqués en Réserve.` : `Variantes actives tombées à 0.`,
+      estimatedImpact: oosCaBlocked > 0 ? `${oosCaBlocked} DH de CA à débloquer` : `Éviter les ventes perdues`,
+      targetTab: 'inventory',
+      items: oosStockItems
+    });
+  }
+
+  if (lowStockItems.length > 0) {
+    pushDecision({
+      id: 'stock-low-grouped',
+      priority: 'warning',
+      category: 'stock',
+      decisionType: 'RESTOCK_NOW',
+      actionLabel: `📦 Réapprovisionner (+${lowTotalOrder} pcs)`,
+      title: `Stock bas sur ${lowStockItems.length} variante(s)`,
+      reason: `Moins de 5 jours de stock restant ou ≤ 3 pièces.`,
+      estimatedImpact: `Prévenir la rupture avant livraison`,
+      targetTab: 'inventory',
+      items: lowStockItems
+    });
+  }
+
+  // 3) RETURNS DECISIONS (already 1 grouped card each)
   const unscannedReturns = allOrders.filter(isUnscannedCarrierReturn);
   if (unscannedReturns.length > 0) {
     const val = Math.round(unscannedReturns.reduce((s, o) => s + getOrderPrice(o), 0));
@@ -651,11 +719,16 @@ function analyzeBusiness(db, { periodDays = 30 } = {}) {
       priority: 'critical',
       category: 'returns',
       decisionType: 'SCAN_RETURNS',
-      actionLabel: `✅ Scanner ${unscannedReturns.length} retour(s) reçu(s)`,
-      title: `${unscannedReturns.length} colis marqués "Reçu par client" non scannés !`,
-      reason: `Le transporteur indique un retour reçu mais vous ne l'avez pas encore scanné/confirmé pour réintégrer le stock.`,
-      estimatedImpact: `Sécuriser ${unscannedReturns.length} pièce(s) (~${val} DH valeur commande) dans l'inventaire réel.`,
-      targetTab: 'returns'
+      actionLabel: `✅ Scanner ${unscannedReturns.length} retour(s)`,
+      title: `${unscannedReturns.length} colis "Reçu par client" non scannés`,
+      reason: `Retours déclarés par le transporteur mais non validés dans votre stock.`,
+      estimatedImpact: `${val} DH à sécuriser en inventaire`,
+      targetTab: 'returns',
+      items: unscannedReturns.slice(0, 10).map(o => ({
+        label: o.codeSuivi || o.destinataire || 'Colis',
+        metric: `${getOrderPrice(o)} DH`,
+        sub: o.ville || ''
+      }))
     });
   }
 
@@ -669,15 +742,20 @@ function analyzeBusiness(db, { periodDays = 30 } = {}) {
       priority: 'critical',
       category: 'returns',
       decisionType: 'FOLLOW_UP_RETURNS',
-      actionLabel: `↩️ Relancer agence (${stuckReturns.length} colis)`,
-      title: `${stuckReturns.length} colis bloqués en RETURN_REQUESTED (+3 jours)`,
-      reason: `Ces retours sont demandés depuis plus de 3 jours sans livraison ni retour confirmé.`,
-      estimatedImpact: `Récupérer le stock bloqué et limiter les pertes.`,
-      targetTab: 'returns'
+      actionLabel: `↩️ Relancer agence (${stuckReturns.length})`,
+      title: `${stuckReturns.length} retours bloqués +3 jours`,
+      reason: `Statut RETURN_REQUESTED sans retour physique confirmé.`,
+      estimatedImpact: `Récupérer le stock bloqué`,
+      targetTab: 'returns',
+      items: stuckReturns.slice(0, 10).map(o => ({
+        label: o.codeSuivi || o.destinataire || 'Colis',
+        metric: `${getStuckReturnDays(o, nowMs)}j`,
+        sub: o.ville || ''
+      }))
     });
   }
 
-  // 4) CARRIER & CITY RETURN DECISIONS
+  // 4) CARRIER & CITY RETURN DECISIONS (grouped!)
   const maberr = carrierStats.find(c => c.name === 'Maberr');
   const forcelog = carrierStats.find(c => c.name === 'Forcelog');
   if (maberr && forcelog && maberr.closed >= 5 && forcelog.closed >= 5) {
@@ -691,88 +769,104 @@ function analyzeBusiness(db, { periodDays = 30 } = {}) {
         category: 'carriers',
         decisionType: 'SWITCH_CARRIER',
         actionLabel: `🚚 Prioriser ${best.name}`,
-        title: `${best.name} livre beaucoup mieux que ${worst.name} (+${Math.abs(diff)} pts)`,
-        reason: `${best.name}: ${best.deliveryRate}% livré (${best.delivered}/${best.closed}) vs ${worst.name}: ${worst.deliveryRate}% (${worst.delivered}/${worst.closed}).`,
-        estimatedImpact: `Améliorer le taux de livraison global en routant plus de colis vers ${best.name}.`,
-        targetTab: 'orders'
+        title: `${best.name} surperforme ${worst.name} (+${Math.abs(diff)} pts)`,
+        reason: `${best.name}: ${best.deliveryRate}% livré vs ${worst.name}: ${worst.deliveryRate}%.`,
+        estimatedImpact: `+${Math.abs(diff)}% taux livraison potentiel`,
+        targetTab: 'orders',
+        items: [
+          { label: best.name, metric: `${best.deliveryRate}%`, sub: `${best.delivered}/${best.closed} livrées` },
+          { label: worst.name, metric: `${worst.deliveryRate}%`, sub: `${worst.delivered}/${worst.closed} livrées` }
+        ]
       });
     }
   }
 
-  for (const city of cityStats) {
-    if (city.closed >= 5 && city.returnRate >= 40) {
-      pushDecision({
-        id: `city-return-${slugify(city.ville)}`,
-        priority: 'warning',
-        category: 'carriers',
-        decisionType: 'SWITCH_CARRIER',
-        actionLabel: `🚚 Revoir transporteur / Confirmation (${city.ville})`,
-        title: `Taux de retour élevé à ${city.ville} (${city.returnRate}%)`,
-        reason: `${city.returned} retour(s) sur ${city.closed} commande(s) clôturées à ${city.ville}.`,
-        estimatedImpact: `Renforcer la confirmation téléphonique ou tester l'autre transporteur sur ${city.ville}.`,
-        targetTab: 'orders'
-      });
-    }
+  const highReturnCities = cityStats.filter(c => c.closed >= 5 && c.returnRate >= 40);
+  if (highReturnCities.length > 0) {
+    pushDecision({
+      id: 'city-return-grouped',
+      priority: 'warning',
+      category: 'carriers',
+      decisionType: 'SWITCH_CARRIER',
+      actionLabel: `🚚 Revoir ${highReturnCities.length} ville(s)`,
+      title: `Taux de retour ≥ 40% dans ${highReturnCities.length} ville(s)`,
+      reason: `Renforcer la confirmation ou changer de transporteur sur ces zones.`,
+      estimatedImpact: `Réduire les frais de retour`,
+      targetTab: 'orders',
+      items: highReturnCities.slice(0, 10).map(c => ({
+        label: c.ville,
+        metric: `${c.returnRate}% retour`,
+        sub: `${c.returned}/${c.closed} colis`
+      }))
+    });
   }
 
-  // 5) AGENTS & PENDING LEADS DECISIONS
+  // 5) AGENTS & PENDING LEADS DECISIONS (grouped!)
   if (pendingOldLeads >= 3) {
     pushDecision({
       id: 'leads-pending-over-24h',
       priority: 'warning',
       category: 'agents',
       decisionType: 'CALL_PENDING_LEADS',
-      actionLabel: `📞 Appeler ${pendingOldLeads} leads en attente`,
-      title: `${pendingOldLeads} leads non confirmés depuis +24h`,
-      reason: `Des leads chauds attendent un appel ou une relance depuis plus d'une journée.`,
-      estimatedImpact: `Chaque lead rappelé vite augmente le taux de confirmation.`,
+      actionLabel: `📞 Rappeler ${pendingOldLeads} leads`,
+      title: `${pendingOldLeads} leads non traités depuis +24h`,
+      reason: `Leads chauds en attente d'appel.`,
+      estimatedImpact: `Sauver la conversion avant refroidissement`,
       targetTab: 'leads'
     });
   }
 
+  const coachAgentItems = [];
   for (const ag of agentStats) {
     if (ag.leads >= 5 && ag.confirmRate < 40) {
-      pushDecision({
-        id: `agent-confirm-${slugify(ag.agent)}`,
-        priority: 'warning',
-        category: 'agents',
-        decisionType: 'COACH_AGENT',
-        actionLabel: `🎧 Suivi & Coaching (${ag.agent})`,
-        title: `Taux de confirmation bas pour ${ag.agent} (${ag.confirmRate}%)`,
-        reason: `${ag.confirmed} confirmé(s) sur ${ag.leads} leads sur la période (${days}j).`,
-        estimatedImpact: `Remonter vers 60% ajouterait ~${Math.round(ag.leads * 0.2)} commande(s).`,
-        targetTab: 'team'
+      coachAgentItems.push({
+        label: ag.agent,
+        metric: `${ag.confirmRate}% conf.`,
+        sub: `${ag.confirmed}/${ag.leads} leads`
       });
     } else if (ag.delivered + ag.returned >= 5 && ag.deliveryRate < 50) {
-      pushDecision({
-        id: `agent-delivery-${slugify(ag.agent)}`,
-        priority: 'warning',
-        category: 'agents',
-        decisionType: 'COACH_AGENT',
-        actionLabel: `🎧 Vérifier qualité confirmation (${ag.agent})`,
-        title: `Taux de livraison bas pour ${ag.agent} (${ag.deliveryRate}%)`,
-        reason: `${ag.delivered} livrée(s) / ${ag.delivered + ag.returned} clôturées pour les commandes de ${ag.agent}.`,
-        estimatedImpact: `Réduire les fausses confirmations et améliorer le net.`,
-        targetTab: 'team'
+      coachAgentItems.push({
+        label: ag.agent,
+        metric: `${ag.deliveryRate}% livr.`,
+        sub: `${ag.delivered}/${ag.delivered + ag.returned} colis`
       });
     }
   }
+  if (coachAgentItems.length > 0) {
+    pushDecision({
+      id: 'agents-coaching-grouped',
+      priority: 'warning',
+      category: 'agents',
+      decisionType: 'COACH_AGENT',
+      actionLabel: `🎧 Suivre ${coachAgentItems.length} agent(s)`,
+      title: `Baisse de performance sur ${coachAgentItems.length} agent(s)`,
+      reason: `Taux de confirmation < 40% ou livraison < 50%.`,
+      estimatedImpact: `Hausse directe des commandes livrées`,
+      targetTab: 'team',
+      items: coachAgentItems
+    });
+  }
 
-  // 6) FINANCE & SYSTEM DECISIONS
-  for (const p of productStats) {
-    if (p.profitNet < 0 && (p.orders >= 3 || p.adsSpendMad > 100)) {
-      pushDecision({
-        id: `finance-loss-${slugify(p.produit)}`,
-        priority: 'critical',
-        category: 'finance',
-        decisionType: 'REVIEW_MARGIN',
-        actionLabel: '💰 Revoir prix / réduire Ads',
-        title: `Produit déficitaire : ${p.produit} (${p.profitNet} DH)`,
-        reason: `CA Livré: ${p.caLivre} DH | Coût achat: ${p.cogs} DH | Ads: ${p.adsSpendMad} DH | Livraison est.: ${p.delivered * avgDeliveryFee} DH.`,
-        estimatedImpact: `Corriger le prix, le CPA ou le taux de retour (${p.returnRate}%) pour redevenir rentable.`,
-        targetTab: 'finance'
-      });
-    }
+  // 6) FINANCE & SYSTEM DECISIONS (grouped!)
+  const lossProducts = productStats.filter(p => p.profitNet < 0 && (p.orders >= 3 || p.adsSpendMad > 100));
+  if (lossProducts.length > 0) {
+    const totalLoss = lossProducts.reduce((s, p) => s + p.profitNet, 0);
+    pushDecision({
+      id: 'finance-loss-grouped',
+      priority: 'critical',
+      category: 'finance',
+      decisionType: 'REVIEW_MARGIN',
+      actionLabel: `💰 Corriger ${lossProducts.length} produit(s)`,
+      title: `${lossProducts.length} produit(s) en perte nette (${totalLoss} DH)`,
+      reason: `CA livré inférieur aux coûts (Achat + Ads + Livraison).`,
+      estimatedImpact: `Stopper ${Math.abs(totalLoss)} DH de perte`,
+      targetTab: 'finance',
+      items: lossProducts.map(p => ({
+        label: p.produit,
+        metric: `${p.profitNet} DH`,
+        sub: `Ads ${p.adsSpendMad} DH • Retour ${p.returnRate}%`
+      }))
+    });
   }
 
   const tokenInfo = settings.metaTokenInfo || metaAdsData?.tokenInfo || null;
@@ -785,10 +879,10 @@ function analyzeBusiness(db, { periodDays = 30 } = {}) {
       actionLabel: '🔑 Renouveler Meta Token',
       title:
         tokenInfo.status === 'EXPIRED'
-          ? 'Meta Ads Token expiré — Sync arrêté !'
-          : `Meta Ads Token expire dans ${tokenInfo.daysRemaining} jour(s)`,
-      reason: `Sans token valide, les dépenses Ads et paiements PAID ne se synchronisent plus automatiquement.`,
-      estimatedImpact: `Garder Finances & ROI à jour automatiquement.`,
+          ? 'Meta Ads Token expiré'
+          : `Meta Token expire dans ${tokenInfo.daysRemaining}j`,
+      reason: `Indispensable pour la synchro automatique des dépenses Ads.`,
+      estimatedImpact: `Garder Finances à jour`,
       targetTab: 'settings'
     });
   }
@@ -918,18 +1012,18 @@ function buildAdvisorSystemInstruction(analysis, lang = 'darija') {
   };
 
   const langRule = lang === 'fr'
-    ? 'Réponds en Français professionnel, clair, direct et orienté décisions concrètes.'
-    : 'جاوب بالدارجة المغربية الواضحة والمختصرة (مع مصطلحات الـ E-commerce بالفرنسية بحال CPA, ROAS, Livraison, Stock, Ads, Retour) بشكل عملي ومباشر.';
+    ? 'Réponds en Français ultra-concis (style CEO briefing : max 1 ligne par point, chiffres d\'abord, zéro blabla).'
+    : 'جاوب بالدارجة المغربية مختصرة جداً وبلا كثرة الهضرة (سطر واحد لكل نقطة، الأرقام أولاً، قرارات مباشرة فقط).';
 
   return [
-    `Tu es le Directeur des Opérations IA (AI COO) de ECO_SYSTEM PRO, une plateforme e-commerce COD au Maroc (Maberr & Forcelog + Meta Ads).`,
+    `Tu es l'AI COO de ECO_SYSTEM PRO (e-commerce COD Maroc : Maberr, Forcelog, Meta Ads).`,
     langRule,
     `Règles strictes:`,
-    `- Base-toi UNIQUEMENT sur les chiffres réels ci-dessous. N'invente jamais de chiffres.`,
-    `- Donne toujours des DÉCISIONS concrètes (quoi couper, quoi scaler, combien commander, quel transporteur/ville surveiller, quelle agent coacher).`,
-    `- Sois concis, structuré avec des titres et des listes numérotées.`,
+    `- Base-toi UNIQUEMENT sur les chiffres réels ci-dessous.`,
+    `- Style ultra-court et actionnable : 1 décision = 1 ligne claire avec le chiffre.`,
+    `- Ne répète jamais les mêmes infos en paragraphes longs.`,
     ``,
-    `DONNÉES EN TEMPS RÉEL (JSON):`,
+    `DONNÉES (JSON):`,
     JSON.stringify(compact)
   ].join('\n');
 }
