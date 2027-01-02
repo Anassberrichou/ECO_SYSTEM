@@ -221,6 +221,58 @@ class MaberrService {
   }
 
   /**
+   * Smart Relance: Request redelivery / update receiver on Maberr Express
+   */
+  async relaunchParcel(code, newClient, settings) {
+    const baseUrl = settings.maberrBaseUrl || 'https://maberr.ma/apiclient';
+    const token = settings.maberrApiToken;
+    if (!token || !code) {
+      return { success: false, carrierAccepted: false, message: 'Token Maberr ou code colis manquant.' };
+    }
+
+    const noteText = `Nouveau client: ${newClient.nom || ''} | Tel: ${newClient.telephone || ''} | Adresse: ${newClient.adresse || ''} | Prix: ${newClient.prix || ''} DH`;
+
+    // Try Maberr edit/relivraison endpoint
+    try {
+      const response = await axios.post(`${baseUrl}/request-redelivery`, {
+        parcel_code: code,
+        receiver: newClient.nom || newClient.destinataire || '',
+        phone: newClient.telephone || '',
+        address: newClient.adresse || '',
+        price: Number(newClient.prix) || 0,
+        note: noteText
+      }, {
+        headers: {
+          'Authorization': token,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        timeout: 12000
+      });
+      const body = response.data || {};
+      if (response.status >= 200 && response.status < 300 && (body.success !== false)) {
+        return {
+          success: true,
+          carrierAccepted: true,
+          message: body.message || `Demande de relivraison Maberr envoyée pour ${code} !`,
+          data: body
+        };
+      }
+      return {
+        success: false,
+        carrierAccepted: false,
+        message: body.message || 'Maberr demande une validation manuelle dans le portail.'
+      };
+    } catch (err) {
+      return {
+        success: false,
+        carrierAccepted: false,
+        message: err.response?.data?.message || err.message
+      };
+    }
+  }
+
+  /**
    * Sync all active orders with Maberr
    */
   async syncOrders(orders, settings) {

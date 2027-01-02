@@ -843,6 +843,10 @@ export function App() {
             onConvertLead={handleConvertLead}
             onOpenNewLeadModal={() => setIsLeadModalOpen(true)}
             onOpenWhatsAppModal={(target) => setWhatsAppModalTarget(target)}
+            onSmartRelanceSuccess={(res) => {
+              showToast(res?.carrierAccepted ? 'success' : 'info', res?.message || '♻️ Smart Relance effectuée !');
+              loadData();
+            }}
             currentUser={currentUser}
           />
         )}

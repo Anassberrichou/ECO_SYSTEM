@@ -559,6 +559,15 @@ export async function importViperTransactions(transactions) {
   return res.json();
 }
 
+export async function executeSmartRelance(payload) {
+  const res = await authFetch(`${API_BASE}/smart-relance/execute`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
 // ─── 📣 META ADS MARKETING API ────────────────────────────────
 export async function testMetaAdsConnection(settingsPayload) {
   const res = await authFetch(`${API_BASE}/meta-ads/test`, {

@@ -228,6 +228,51 @@ class ForcelogService {
     }
   }
 
+  /**
+   * Smart Relance: Relaunch a refused/cancelled parcel at Forcelog agency to a new customer in the same city
+   */
+  async relaunchParcel(code, newClient, settings) {
+    const token = String(settings.forcelogApiToken || '').trim();
+    if (!token || !code) {
+      return { success: false, message: 'Token Forcelog ou code colis manquant.' };
+    }
+    const baseUrl = this.getBaseUrl(settings);
+    try {
+      const payload = {
+        PARCEL_CODE: code,
+        RECEIVER: newClient.nom || newClient.destinataire || 'Client',
+        PHONE: newClient.telephone || '',
+        ADDRESS: newClient.adresse || newClient.ville || '',
+        PRICE: Number(newClient.prix) || 0,
+        NOTE: newClient.commentaire || 'Smart Relance nouveau client'
+      };
+      const res = await axios.post(`${baseUrl}/Parcels/Relaunch`, payload, {
+        headers: this.getHeaders(token),
+        timeout: 15000
+      });
+      const body = res.data?.['RELAUNCH-PARCEL'] || res.data || {};
+      if (body.RESULT === 'SUCCESS' || body.success === true || res.status === 200) {
+        return {
+          success: true,
+          carrierAccepted: true,
+          message: body.MESSAGE || `Colis ${code} relancé sur Forcelog vers ${payload.RECEIVER} !`,
+          data: body
+        };
+      }
+      return {
+        success: false,
+        carrierAccepted: false,
+        message: body.MESSAGE || 'Forcelog n’a pas accepté la relance automatique.'
+      };
+    } catch (err) {
+      return {
+        success: false,
+        carrierAccepted: false,
+        message: err.response?.data?.['RELAUNCH-PARCEL']?.MESSAGE || err.response?.data?.message || err.message
+      };
+    }
+  }
+
   async syncOrders(orders, settings) {
     const results = { updated: 0, errors: 0, details: [] };
     if (!String(settings.forcelogApiToken || '').trim()) return results;
