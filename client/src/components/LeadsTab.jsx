@@ -53,7 +53,6 @@ export function LeadsTab({
   const [relanceForm, setRelanceForm] = useState({ nom: '', telephone: '', adresse: '', ville: '', prix: '', commentaire: '' });
   const [executingRelance, setExecutingRelance] = useState(false);
   const [relanceError, setRelanceError] = useState('');
-  const [showStockCockpit, setShowStockCockpit] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterAgent, setFilterAgent] = useState('ALL');
@@ -484,70 +483,6 @@ export function LeadsTab({
           <span className="text-[10px] text-rose-500/80 font-semibold">leads annulés</span>
         </button>
       </div>
-
-      {/* 📦 AGENT STOCK COCKPIT: Stock Disponible vs Réserve / En attente par Variante */}
-      {stockVsLeadsSummary.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-          <button
-            type="button"
-            onClick={() => setShowStockCockpit(!showStockCockpit)}
-            className="w-full px-4 py-3 flex items-center justify-between bg-slate-50/80 hover:bg-slate-100/70 transition-colors cursor-pointer"
-          >
-            <div className="flex items-center gap-2 flex-wrap">
-              <Boxes className="w-4 h-4 text-amber-600" />
-              <span className="font-black text-slate-900 text-xs">
-                📦 Aperçu Stock Disponible vs Demandes en cours ({stockVsLeadsSummary.length} variantes)
-              </span>
-              <span className="text-[10px] text-slate-500 font-semibold">
-                Pour savoir exactement combien confirmer selon le stock restant
-              </span>
-            </div>
-            {showStockCockpit ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
-          </button>
-
-          {showStockCockpit && (
-            <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-2.5 max-h-56 overflow-y-auto">
-              {stockVsLeadsSummary.map(s => {
-                const isNeg = s.dispo < 0;
-                const isZero = s.dispo === 0;
-                return (
-                  <div
-                    key={s.id}
-                    onClick={() => setSearchTerm(s.variante === 'Standard' ? s.produit : s.variante)}
-                    title="Cliquez pour filtrer les leads de cette variante"
-                    className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all hover:shadow-xs ${
-                      isNeg
-                        ? 'bg-rose-50/70 border-rose-200'
-                        : isZero
-                        ? 'bg-amber-50/70 border-amber-200'
-                        : 'bg-emerald-50/40 border-emerald-200/80'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[10px] font-black text-slate-500 uppercase truncate">{s.produit}</span>
-                      <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
-                        isNeg
-                          ? 'bg-rose-600 text-white'
-                          : isZero
-                          ? 'bg-amber-500 text-white'
-                          : 'bg-emerald-600 text-white'
-                      }`}>
-                        {s.dispo > 0 ? `+${s.dispo}` : s.dispo} dispo
-                      </span>
-                    </div>
-                    <div className="font-black text-slate-900 text-xs mt-0.5 truncate">{s.variante}</div>
-                    <div className="flex items-center justify-between text-[10px] text-slate-600 font-bold mt-1.5 pt-1 border-t border-slate-200/60">
-                      <span>Stock: {s.restant}</span>
-                      <span className="text-blue-700">Rés: {s.reserveCount}</span>
-                      {s.pendingCount > 0 && <span className="text-amber-700">Att: {s.pendingCount}</span>}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Top Header & Actions */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">

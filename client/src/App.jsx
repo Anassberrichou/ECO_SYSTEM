@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { DashboardTab } from './components/DashboardTab';
+import { AgentDashboardTab } from './components/AgentDashboardTab';
 import { LeadsTab } from './components/LeadsTab';
 import { OrdersTab } from './components/OrdersTab';
 import { DeliveryNotesTab } from './components/DeliveryNotesTab';
@@ -114,7 +115,7 @@ export function App() {
       return;
     }
     const isAdmin = currentUser.role === 'admin';
-    const effectiveTab = !isAdmin && ['dashboard', 'returns', 'finance', 'meta_ads', 'team', 'settings', 'media'].includes(activeTab)
+    const effectiveTab = !isAdmin && ['returns', 'finance', 'meta_ads', 'team', 'settings', 'media'].includes(activeTab)
       ? 'leads'
       : activeTab;
     const expectedPath = TAB_TO_PATH[effectiveTab] || (isAdmin ? '/dashboard' : '/leads');
@@ -781,7 +782,7 @@ export function App() {
   const isAdmin = currentUser.role === 'admin';
 
   // 3. Fallback tab for agents if activeTab is admin-only
-  const currentTab = !isAdmin && ['dashboard', 'returns', 'finance', 'meta_ads', 'team', 'settings', 'media'].includes(activeTab)
+  const currentTab = !isAdmin && ['returns', 'finance', 'meta_ads', 'team', 'settings', 'media'].includes(activeTab)
     ? 'leads'
     : activeTab;
 
@@ -828,6 +829,20 @@ export function App() {
             sendingMaberr={sendingMaberr}
             syncing={syncing}
             onOpenImportModal={() => setIsImportModalOpen(true)}
+          />
+        )}
+
+        {!isAdmin && currentTab === 'dashboard' && (
+          <AgentDashboardTab
+            leads={leads}
+            orders={orders}
+            inventory={inventory}
+            cities={cities}
+            team={team}
+            currentUser={currentUser}
+            onUpdateLead={handleUpdateLead}
+            onOpenNewLeadModal={() => setIsLeadModalOpen(true)}
+            onShowToast={showToast}
           />
         )}
 

@@ -40,7 +40,7 @@ export function Sidebar({
   const isAdmin = currentUser?.role === 'admin';
 
   const allTabs = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, adminOnly: true },
+    { id: 'dashboard', label: isAdmin ? 'Dashboard' : 'Espace Agent', icon: isAdmin ? LayoutDashboard : Headphones },
     { id: 'leads', label: 'Leads', icon: Users, badge: stats?.kpis?.totalLeads },
     { id: 'orders', label: 'Commandes', icon: PackageCheck, badge: stats?.kpis?.totalOrders },
     { id: 'bons', label: 'Gestion des Bons', icon: FileText },
