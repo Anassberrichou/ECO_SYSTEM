@@ -13,16 +13,19 @@ import {
   Package,
   Search,
   Settings,
-  ArrowUpRight,
   Flame,
   Wallet,
-  CreditCard
+  CreditCard,
+  Clock,
+  Calendar,
+  ExternalLink
 } from 'lucide-react';
 import { DateFilterBar } from './DateFilterBar';
 import { filterByDate, getOrderCandidateDates } from '../utils/dateUtils';
 import * as api from '../api';
 
 export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavigateSettings, onShowToast }) {
+  const [activeSubTab, setActiveSubTab] = useState('products'); // 'products' | 'campaigns' | 'payments'
   const [dateFilter, setDateFilter] = useState('all');
   const [exactDate, setExactDate] = useState('');
   const [customStart, setCustomStart] = useState('');
@@ -30,13 +33,14 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
 
   const [metaConfigured, setMetaConfigured] = useState(false);
   const [metaData, setMetaData] = useState(null);
+  const [tokenInfo, setTokenInfo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [syncingDays, setSyncingDays] = useState(null);
   const [mappingCampaignId, setMappingCampaignId] = useState(null);
   const [statusMessage, setStatusMessage] = useState(null);
 
   // Campaign filters
-  const [campaignStatusFilter, setCampaignStatusFilter] = useState('ALL'); // ALL | ACTIVE | PAUSED | SPENT
+  const [campaignStatusFilter, setCampaignStatusFilter] = useState('ALL'); // ALL | SPENT | ACTIVE | PAUSED
   const [campaignProductFilter, setCampaignProductFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -49,6 +53,13 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
       if (res.success) {
         setMetaConfigured(Boolean(res.configured));
         setMetaData(res.data || null);
+        if (res.tokenInfo) setTokenInfo(res.tokenInfo);
+      }
+      // Refresh live token expiration status silently if configured
+      if (res.configured) {
+        api.fetchMetaTokenStatus().then(tRes => {
+          if (tRes?.success && tRes.tokenInfo) setTokenInfo(tRes.tokenInfo);
+        }).catch(() => {});
       }
     } catch (e) {
       console.error('Error loading Meta Ads summary:', e);
@@ -69,7 +80,8 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
       if (res.success) {
         setMetaConfigured(true);
         setMetaData(res.metaAdsData || null);
-        const msg = `✅ Meta Ads synchronisé (${days}j) : ${res.campaigns?.length || 0} campagnes • ${res.upsertedCount || 0} paiement(s) PAID entrés dans Finances`;
+        if (res.tokenInfo) setTokenInfo(res.tokenInfo);
+        const msg = `✅ Meta Ads synchronisé (${days}j) : ${res.campaigns?.length || 0} campagnes • ${res.upsertedCount || 0} ligne(s) PAID dans Finances`;
         setStatusMessage({ type: 'success', text: msg });
         if (onShowToast) onShowToast('success', msg);
       } else {
@@ -125,7 +137,7 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
     return m;
   }, [inventory]);
 
-  // Date-filtered Orders & Meta Ads daily rows
+  // Date-filtered Orders, Meta Ads daily rows, and PAID payments
   const filteredOrders = useMemo(() => {
     return filterByDate(orders, dateFilter, exactDate, customStart, customEnd, getOrderCandidateDates);
   }, [orders, dateFilter, exactDate, customStart, customEnd]);
@@ -143,6 +155,34 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
   const totalPaidMad = useMemo(() => {
     return Math.round(filteredPaidPayments.reduce((s, p) => s + (Number(p.amountMad) || 0), 0) * 100) / 100;
   }, [filteredPaidPayments]);
+
+  // Daily Spend Journal (grouped by date)
+  const dailyJournal = useMemo(() => {
+    const map = {};
+    filteredDailyRows.forEach(r => {
+      const d = r.date || '';
+      if (!d) return;
+      if (!map[d]) {
+        map[d] = { date: d, spendMad: 0, spendNative: 0, currency: r.currency || 'MAD', impressions: 0, clicks: 0, results: 0, campaigns: new Set() };
+      }
+      map[d].spendMad += Number(r.spendMad) || 0;
+      map[d].spendNative += Number(r.spendNative) || 0;
+      map[d].impressions += Number(r.impressions) || 0;
+      map[d].clicks += Number(r.clicks) || 0;
+      map[d].results += Number(r.results) || 0;
+      if (r.campaignId) map[d].campaigns.add(r.campaignId);
+    });
+    return Object.values(map)
+      .map(d => ({
+        ...d,
+        spendMad: Math.round(d.spendMad * 100) / 100,
+        spendNative: Math.round(d.spendNative * 100) / 100,
+        campaignsCount: d.campaigns.size,
+        ctr: d.impressions > 0 ? Math.round((d.clicks / d.impressions) * 10000) / 100 : 0,
+        cpl: d.results > 0 ? Math.round((d.spendMad / d.results) * 100) / 100 : 0
+      }))
+      .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  }, [filteredDailyRows]);
 
   // Per-Campaign aggregated stats
   const campaignStats = useMemo(() => {
@@ -206,7 +246,6 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
       .sort((a, b) => b.spendMad - a.spendMad);
   }, [metaData, filteredDailyRows]);
 
-  // Filtered campaigns for table
   const visibleCampaigns = useMemo(() => {
     return campaignStats.filter(c => {
       if (campaignStatusFilter === 'ACTIVE' && c.status !== 'ACTIVE') return false;
@@ -223,7 +262,7 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
     });
   }, [campaignStats, campaignStatusFilter, campaignProductFilter, searchQuery]);
 
-  // Per-Product Complete Performance (Meta Ads + Orders Delivery + Net Profit)
+  // Per-Product Complete Performance
   const productStats = useMemo(() => {
     const map = {};
     const ensure = (rawName) => {
@@ -295,6 +334,14 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
         const tauxLivraison = (p.livrees + p.retours) > 0 ? Math.round((p.livrees / (p.livrees + p.retours)) * 100) : 0;
         const roas = adsSpendMad > 0 ? Math.round((p.chiffreAffaires / adsSpendMad) * 100) / 100 : 0;
         const profitNet = Math.round((p.chiffreAffaires - p.coutStock - p.fraisLivraison - adsSpendMad) * 100) / 100;
+        let recommendation = { label: '⚪ Neutre', cls: 'bg-slate-100 text-slate-600' };
+        if (profitNet > 0 && (roas >= 3 || adsSpendMad === 0)) {
+          recommendation = { label: '🚀 Scale', cls: 'bg-emerald-100 text-emerald-800 border border-emerald-200' };
+        } else if (profitNet > 0) {
+          recommendation = { label: '✅ Rentable', cls: 'bg-teal-50 text-teal-800 border border-teal-200' };
+        } else if (profitNet < 0) {
+          recommendation = { label: '🛑 Stop / Revoir', cls: 'bg-rose-100 text-rose-800 border border-rose-200' };
+        }
         return {
           ...p,
           adsSpendMad,
@@ -304,7 +351,8 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
           cpaLivre,
           tauxLivraison,
           roas,
-          profitNet
+          profitNet,
+          recommendation
         };
       })
       .sort((a, b) => (b.adsSpendMad + b.chiffreAffaires) - (a.adsSpendMad + a.chiffreAffaires));
@@ -320,7 +368,6 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
     const totalCA = productStats.reduce((s, p) => s + p.chiffreAffaires, 0);
     const totalNetProfit = Math.round(productStats.reduce((s, p) => s + p.profitNet, 0) * 100) / 100;
     const unpaidBalanceMad = Math.round((metaData?.accounts || []).reduce((s, a) => s + (Number(a.balanceMad) || 0), 0) * 100) / 100;
-    const allTimeSpentMad = Math.round((metaData?.accounts || []).reduce((s, a) => s + (Number(a.amountSpentMad) || 0), 0) * 100) / 100;
     const primaryCurrency = metaData?.accounts?.[0]?.currency || 'MAD';
     const activeCount = campaignStats.filter(c => c.status === 'ACTIVE').length;
 
@@ -339,20 +386,68 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
       roas: spendMad > 0 ? Math.round((totalCA / spendMad) * 100) / 100 : 0,
       totalNetProfit,
       unpaidBalanceMad,
-      allTimeSpentMad,
       activeCount
     };
   }, [filteredDailyRows, productStats, metaData, campaignStats]);
 
+  const tokenExpFr = tokenInfo?.expiresAt
+    ? new Date(tokenInfo.expiresAt).toLocaleDateString('fr-FR')
+    : null;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Token Expiration Alert Banner (only when WARNING / CRITICAL / EXPIRED) */}
+      {tokenInfo && ['WARNING', 'CRITICAL', 'EXPIRED'].includes(tokenInfo.status) && (
+        <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs ${
+          tokenInfo.status === 'EXPIRED'
+            ? 'bg-rose-50 border-rose-300 text-rose-900'
+            : tokenInfo.status === 'CRITICAL'
+            ? 'bg-orange-50 border-orange-300 text-orange-900'
+            : 'bg-amber-50 border-amber-300 text-amber-900'
+        }`}>
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+            <div className="text-xs">
+              <div className="font-black text-sm">
+                {tokenInfo.status === 'EXPIRED'
+                  ? '🔴 Token Meta Ads expiré ! Le Sync automatique est en pause.'
+                  : `⚠️ Token Meta Ads expire dans ${tokenInfo.daysRemaining} jour(s) (${tokenExpFr}) !`}
+              </div>
+              <p className="mt-0.5 opacity-90">
+                Renouvelez-le en 30s sur Meta Developers (Marketing API → Tools → Get Token) puis collez-le dans <strong>Paramètres → 📣 Meta Ads API</strong>.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href="https://developers.facebook.com/apps/"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 hover:bg-slate-50 text-xs font-bold"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Renouveler sur Meta</span>
+            </a>
+            {onNavigateSettings && (
+              <button
+                type="button"
+                onClick={onNavigateSettings}
+                className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+              >
+                Coller nouveau Token
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="bg-white p-5 rounded-2xl border border-blue-200/80 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
               <Megaphone className="w-6 h-6 text-blue-600" />
-              Meta Ads — Statistiques par Produit & Campagne
+              Meta Ads
             </h2>
             {metaConfigured ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
@@ -363,11 +458,27 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
                 <AlertCircle className="w-3.5 h-3.5" /> Non configuré
               </span>
             )}
+            {tokenInfo && tokenInfo.configured && (
+              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                tokenInfo.status === 'OK'
+                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                  : tokenInfo.status === 'WARNING'
+                  ? 'bg-amber-100 text-amber-800 border-amber-300'
+                  : 'bg-rose-100 text-rose-800 border-rose-300'
+              }`}>
+                <Clock className="w-3 h-3" />
+                {tokenInfo.isNeverExpiring
+                  ? 'Token permanent'
+                  : tokenInfo.status === 'EXPIRED'
+                  ? 'Token expiré'
+                  : `Token valide : ${tokenInfo.daysRemaining}j (${tokenExpFr})`}
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate-500 mt-1">
             {metaData?.accounts?.length > 0
               ? `Compte : ${metaData.accounts.map(a => `${a.name} (${a.currency})`).join(', ')} • Dernière sync : ${metaData.syncedAt ? new Date(metaData.syncedAt).toLocaleString('fr-FR') : '—'}`
-              : 'Connectez votre compte Meta Ads dans Paramètres → 📣 Meta Ads API pour suivre automatiquement chaque campagne et produit.'}
+              : 'Connectez votre compte dans Paramètres → 📣 Meta Ads API.'}
           </p>
         </div>
 
@@ -388,7 +499,7 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer shadow-sm shadow-blue-600/20 transition-colors disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncingDays === 30 ? 'animate-spin' : ''}`} />
-            <span>{syncingDays === 30 ? 'Sync en cours...' : 'Sync 30j'}</span>
+            <span>{syncingDays === 30 ? 'Sync...' : 'Sync 30j'}</span>
           </button>
           <button
             type="button"
@@ -433,429 +544,567 @@ export function MetaAdsTab({ orders = [], inventory = [], settings = {}, onNavig
         customEnd={customEnd}
         setCustomEnd={setCustomEnd}
         activeCount={filteredDailyRows.length}
-        label="Filtrer les statistiques Meta Ads par période :"
+        label="Filtrer par période :"
       />
 
-      {/* Top 6 KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5">
-        <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white p-4 rounded-2xl shadow-sm">
-          <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-blue-100">
-            <span>Dépense Meta</span>
-            <DollarSign className="w-4 h-4 text-blue-200" />
-          </div>
-          <div className="text-2xl font-black mt-1">{totals.spendMad.toLocaleString()} DH</div>
-          <div className="text-[11px] text-blue-100/90 mt-0.5">
-            {totals.primaryCurrency !== 'MAD' ? `${totals.spendNative.toLocaleString()} ${totals.primaryCurrency} • ` : ''}
-            {totals.activeCount} active(s)
-          </div>
-        </div>
+      {/* 3 Sub-Tabs Navigation Bar */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200/80 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('products')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+            activeSubTab === 'products'
+              ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30'
+              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+          }`}
+        >
+          <Package className="w-4 h-4" />
+          <span>📦 Produits & Rentabilité ({productStats.length})</span>
+        </button>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-indigo-600">
-            <span>Résultats / Leads</span>
-            <Target className="w-4 h-4 text-indigo-500" />
-          </div>
-          <div className="text-2xl font-black text-slate-900 mt-1">{totals.results.toLocaleString()}</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
-            CPL : <strong className="text-indigo-700">{totals.cpl > 0 ? `${totals.cpl} DH` : '—'}</strong>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('campaigns')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+            activeSubTab === 'campaigns'
+              ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30'
+              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+          }`}
+        >
+          <TrendingUp className="w-4 h-4" />
+          <span>🎯 Campagnes ({campaignStats.length})</span>
+        </button>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-purple-600">
-            <span>Clics & CTR</span>
-            <MousePointerClick className="w-4 h-4 text-purple-500" />
-          </div>
-          <div className="text-2xl font-black text-slate-900 mt-1">{totals.ctr}%</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
-            {totals.clicks.toLocaleString()} clics • CPC <strong>{totals.cpc} DH</strong>
-          </div>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-            <span>Impressions & CPM</span>
-            <Eye className="w-4 h-4 text-slate-400" />
-          </div>
-          <div className="text-2xl font-black text-slate-900 mt-1">{totals.impressions.toLocaleString()}</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
-            CPM : <strong>{totals.cpm} DH</strong>
-          </div>
-        </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-xs">
-          <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
-            <span>ROAS Global</span>
-            <Flame className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="text-2xl font-black text-emerald-700 mt-1">
-            {totals.roas > 0 ? `${totals.roas}x` : '—'}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
-            CA Livré : <strong>{totals.totalCA.toLocaleString()} DH</strong>
-          </div>
-        </div>
-
-        <div className={`p-4 rounded-2xl border shadow-xs ${
-          totals.totalNetProfit >= 0
-            ? 'bg-emerald-50/70 border-emerald-200'
-            : 'bg-rose-50/70 border-rose-200'
-        }`}>
-          <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-slate-700">
-            <span>Bénéfice Net</span>
-            <Wallet className="w-4 h-4 text-slate-600" />
-          </div>
-          <div className={`text-2xl font-black mt-1 ${totals.totalNetProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-            {totals.totalNetProfit >= 0 ? '+' : ''}{totals.totalNetProfit.toLocaleString()} DH
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
-            Solde dû Meta : <strong>{totals.unpaidBalanceMad.toLocaleString()} DH</strong>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('payments')}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+            activeSubTab === 'payments'
+              ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
+              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80'
+          }`}
+        >
+          <CreditCard className="w-4 h-4" />
+          <span>💳 Paiements PAID ({filteredPaidPayments.length}) & Journal</span>
+        </button>
       </div>
 
-      {/* SECTION 1: PERFORMANCE PAR PRODUIT */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-              <Package className="w-5 h-5 text-blue-600" />
-              Performance & Rentabilité par Produit ({productStats.length})
-            </h3>
-            <p className="text-xs text-slate-500">
-              Combine vos dépenses Meta Ads + vos commandes livrées/retours pour voir le vrai coût par commande livrée (CPA) et le Profit Net de chaque produit.
-            </p>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 uppercase tracking-wider text-[10px]">
-              <tr>
-                <th className="py-3 px-4">Produit</th>
-                <th className="py-3 px-3 text-right text-blue-700">📢 Pub Meta</th>
-                <th className="py-3 px-3 text-right">Résultats / CPL</th>
-                <th className="py-3 px-3 text-right">CTR / CPC</th>
-                <th className="py-3 px-3 text-center">Livrées / Taux %</th>
-                <th className="py-3 px-3 text-right">CPA Livré</th>
-                <th className="py-3 px-3 text-right">CA Livré</th>
-                <th className="py-3 px-3 text-right">ROAS</th>
-                <th className="py-3 px-4 text-right">💰 Profit Net</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 font-medium">
-              {productStats.length === 0 ? (
-                <tr>
-                  <td colSpan="9" className="py-10 text-center text-slate-400">
-                    {loading ? 'Chargement...' : 'Aucune donnée produit. Cliquez sur Sync 30j pour importer vos campagnes Meta Ads.'}
-                  </td>
-                </tr>
-              ) : (
-                productStats.map(p => (
-                  <tr key={p.produit} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3.5 px-4">
-                      <div className="font-black text-slate-900 text-sm">{p.produit}</div>
-                      <div className="text-[10px] text-slate-400">
-                        {p.campaignsCount} campagne(s) {p.activeCampaigns > 0 ? `• ${p.activeCampaigns} active` : ''}
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                      <div className="font-black text-blue-700">{p.adsSpendMad.toLocaleString()} DH</div>
-                      {p.adsSpendNative > 0 && totals.primaryCurrency !== 'MAD' && (
-                        <div className="text-[10px] text-slate-400">{Math.round(p.adsSpendNative * 100) / 100} {totals.primaryCurrency}</div>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                      <div className="font-bold text-slate-800">{p.results > 0 ? p.results.toLocaleString() : '—'}</div>
-                      <div className="text-[10px] text-purple-700 font-bold">{p.cpl > 0 ? `${p.cpl} DH/rés.` : ''}</div>
-                    </td>
-                    <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                      <div className="font-bold text-slate-700">{p.ctr > 0 ? `${p.ctr}%` : '—'}</div>
-                      <div className="text-[10px] text-slate-400">{p.cpc > 0 ? `CPC ${p.cpc} DH` : ''}</div>
-                    </td>
-                    <td className="py-3.5 px-3 text-center whitespace-nowrap">
-                      <div className="flex items-center justify-center gap-1">
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold text-[11px]">{p.livrees} liv.</span>
-                        {p.retours > 0 && (
-                          <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold text-[11px]">{p.retours} ret.</span>
-                        )}
-                      </div>
-                      {(p.livrees + p.retours) > 0 && (
-                        <div className={`text-[10px] font-bold mt-0.5 ${p.tauxLivraison >= 65 ? 'text-emerald-600' : p.tauxLivraison >= 50 ? 'text-amber-600' : 'text-rose-600'}`}>
-                          Taux : {p.tauxLivraison}%
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                      {p.cpaLivre > 0 ? (
-                        <span className={`px-2 py-0.5 rounded-md font-black text-[11px] ${
-                          p.cpaLivre <= 60 ? 'bg-emerald-50 text-emerald-700' : p.cpaLivre <= 110 ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'
-                        }`}>
-                          {p.cpaLivre} DH
-                        </span>
-                      ) : '—'}
-                    </td>
-                    <td className="py-3.5 px-3 text-right font-bold text-slate-800 whitespace-nowrap">
-                      {p.chiffreAffaires.toLocaleString()} DH
-                    </td>
-                    <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                      {p.roas > 0 ? (
-                        <span className={`px-2 py-0.5 rounded-md font-black text-[11px] ${
-                          p.roas >= 3 ? 'bg-emerald-100 text-emerald-800' : p.roas >= 1.5 ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'
-                        }`}>
-                          {p.roas}x
-                        </span>
-                      ) : '—'}
-                    </td>
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <div className={`font-black text-sm ${p.profitNet >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                        {p.profitNet >= 0 ? '+' : ''}{p.profitNet.toLocaleString()} DH
-                      </div>
-                      <div className="text-[10px] font-bold">
-                        {p.profitNet > 0 ? '🟢 Rentable' : p.profitNet < 0 ? '🔴 Déficitaire' : '⚪ Neutre'}
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* SECTION 2: DÉTAIL PAR CAMPAGNE META ADS */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div className="p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-              <TrendingUp className="w-5 h-5 text-indigo-600" />
-              Détail par Campagne Meta Ads ({visibleCampaigns.length})
-            </h3>
-            <p className="text-xs text-slate-500">
-              Associez chaque campagne à son produit en 1 clic pour un calcul automatique du Profit Net.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Rechercher campagne..."
-                className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-              />
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* SUB-TAB 1: PRODUITS & RENTABILITÉ                                  */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {activeSubTab === 'products' && (
+        <div className="space-y-5">
+          {/* Top 6 KPI Cards */}
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5">
+            <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white p-4 rounded-2xl shadow-sm">
+              <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-blue-100">
+                <span>Dépense Meta</span>
+                <DollarSign className="w-4 h-4 text-blue-200" />
+              </div>
+              <div className="text-2xl font-black mt-1">{totals.spendMad.toLocaleString()} DH</div>
+              <div className="text-[11px] text-blue-100/90 mt-0.5">
+                {totals.primaryCurrency !== 'MAD' ? `${totals.spendNative.toLocaleString()} ${totals.primaryCurrency} • ` : ''}
+                {totals.activeCount} active(s)
+              </div>
             </div>
 
-            <select
-              value={campaignProductFilter}
-              onChange={e => setCampaignProductFilter(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-white cursor-pointer"
-            >
-              <option value="ALL">Tous les produits</option>
-              {knownProducts.map(prod => (
-                <option key={prod} value={prod}>{prod}</option>
-              ))}
-              <option value="Non assigné">⚠️ Non assigné</option>
-            </select>
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
+              <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-indigo-600">
+                <span>Résultats / Leads</span>
+                <Target className="w-4 h-4 text-indigo-500" />
+              </div>
+              <div className="text-2xl font-black text-slate-900 mt-1">{totals.results.toLocaleString()}</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                CPL : <strong className="text-indigo-700">{totals.cpl > 0 ? `${totals.cpl} DH` : '—'}</strong>
+              </div>
+            </div>
 
-            <div className="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-bold">
-              {[
-                { id: 'ALL', label: 'Toutes' },
-                { id: 'SPENT', label: 'Avec Dépense' },
-                { id: 'ACTIVE', label: '🟢 Actives' },
-                { id: 'PAUSED', label: '⏸️ Pausées' }
-              ].map(f => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setCampaignStatusFilter(f.id)}
-                  className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all ${
-                    campaignStatusFilter === f.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
+              <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-purple-600">
+                <span>Clics & CTR</span>
+                <MousePointerClick className="w-4 h-4 text-purple-500" />
+              </div>
+              <div className="text-2xl font-black text-slate-900 mt-1">{totals.ctr}%</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                {totals.clicks.toLocaleString()} clics • CPC <strong>{totals.cpc} DH</strong>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
+              <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                <span>Impressions & CPM</span>
+                <Eye className="w-4 h-4 text-slate-400" />
+              </div>
+              <div className="text-2xl font-black text-slate-900 mt-1">{totals.impressions.toLocaleString()}</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                CPM : <strong>{totals.cpm} DH</strong>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-xs">
+              <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">
+                <span>ROAS Global</span>
+                <Flame className="w-4 h-4 text-emerald-600" />
+              </div>
+              <div className="text-2xl font-black text-emerald-700 mt-1">
+                {totals.roas > 0 ? `${totals.roas}x` : '—'}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                CA Livré : <strong>{totals.totalCA.toLocaleString()} DH</strong>
+              </div>
+            </div>
+
+            <div className={`p-4 rounded-2xl border shadow-xs ${
+              totals.totalNetProfit >= 0
+                ? 'bg-emerald-50/70 border-emerald-200'
+                : 'bg-rose-50/70 border-rose-200'
+            }`}>
+              <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-slate-700">
+                <span>Bénéfice Net</span>
+                <Wallet className="w-4 h-4 text-slate-600" />
+              </div>
+              <div className={`text-2xl font-black mt-1 ${totals.totalNetProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                {totals.totalNetProfit >= 0 ? '+' : ''}{totals.totalNetProfit.toLocaleString()} DH
+              </div>
+              <div className="text-[11px] text-slate-500 mt-0.5">
+                Prélevé PAID : <strong>{totalPaidMad.toLocaleString()} DH</strong>
+              </div>
+            </div>
+          </div>
+
+          {/* Per-Product Profitability Table */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="p-5 border-b border-slate-100">
+              <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                <Package className="w-5 h-5 text-blue-600" />
+                Rentabilité & Décision par Produit ({productStats.length})
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Dépense Meta Ads + Commandes livrées/retours = Coût réel par commande livrée (CPA) et Profit Net.
+              </p>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="py-3 px-4">Produit</th>
+                    <th className="py-3 px-3 text-right text-blue-700">📢 Pub Meta</th>
+                    <th className="py-3 px-3 text-right">Résultats / CPL</th>
+                    <th className="py-3 px-3 text-center">Livrées / Taux %</th>
+                    <th className="py-3 px-3 text-right">CPA Livré</th>
+                    <th className="py-3 px-3 text-right">CA Livré</th>
+                    <th className="py-3 px-3 text-right">ROAS</th>
+                    <th className="py-3 px-3 text-right">💰 Profit Net</th>
+                    <th className="py-3 px-4 text-center">Décision</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-medium">
+                  {productStats.length === 0 ? (
+                    <tr>
+                      <td colSpan="9" className="py-10 text-center text-slate-400">
+                        {loading ? 'Chargement...' : 'Aucune donnée produit. Cliquez sur Sync 30j.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    productStats.map(p => (
+                      <tr key={p.produit} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3.5 px-4">
+                          <div className="font-black text-slate-900 text-sm">{p.produit}</div>
+                          <div className="text-[10px] text-slate-400">
+                            {p.campaignsCount} campagne(s) {p.activeCampaigns > 0 ? `• ${p.activeCampaigns} active` : ''}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                          <div className="font-black text-blue-700">{p.adsSpendMad.toLocaleString()} DH</div>
+                          {p.adsSpendNative > 0 && totals.primaryCurrency !== 'MAD' && (
+                            <div className="text-[10px] text-slate-400">{Math.round(p.adsSpendNative * 100) / 100} {totals.primaryCurrency}</div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                          <div className="font-bold text-slate-800">{p.results > 0 ? p.results.toLocaleString() : '—'}</div>
+                          <div className="text-[10px] text-purple-700 font-bold">{p.cpl > 0 ? `${p.cpl} DH/rés.` : ''}</div>
+                        </td>
+                        <td className="py-3.5 px-3 text-center whitespace-nowrap">
+                          <div className="flex items-center justify-center gap-1">
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold text-[11px]">{p.livrees} liv.</span>
+                            {p.retours > 0 && (
+                              <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold text-[11px]">{p.retours} ret.</span>
+                            )}
+                          </div>
+                          {(p.livrees + p.retours) > 0 && (
+                            <div className={`text-[10px] font-bold mt-0.5 ${p.tauxLivraison >= 65 ? 'text-emerald-600' : p.tauxLivraison >= 50 ? 'text-amber-600' : 'text-rose-600'}`}>
+                              Taux : {p.tauxLivraison}%
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                          {p.cpaLivre > 0 ? (
+                            <span className={`px-2 py-0.5 rounded-md font-black text-[11px] ${
+                              p.cpaLivre <= 60 ? 'bg-emerald-50 text-emerald-700' : p.cpaLivre <= 110 ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'
+                            }`}>
+                              {p.cpaLivre} DH
+                            </span>
+                          ) : '—'}
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-bold text-slate-800 whitespace-nowrap">
+                          {p.chiffreAffaires.toLocaleString()} DH
+                        </td>
+                        <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                          {p.roas > 0 ? (
+                            <span className={`px-2 py-0.5 rounded-md font-black text-[11px] ${
+                              p.roas >= 3 ? 'bg-emerald-100 text-emerald-800' : p.roas >= 1.5 ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'
+                            }`}>
+                              {p.roas}x
+                            </span>
+                          ) : '—'}
+                        </td>
+                        <td className={`py-3.5 px-3 text-right font-black text-sm whitespace-nowrap ${
+                          p.profitNet >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                        }`}>
+                          {p.profitNet >= 0 ? '+' : ''}{p.profitNet.toLocaleString()} DH
+                        </td>
+                        <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                          <span className={`inline-flex px-2.5 py-1 rounded-full text-[10px] font-black ${p.recommendation.cls}`}>
+                            {p.recommendation.label}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
+      )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 uppercase tracking-wider text-[10px]">
-              <tr>
-                <th className="py-3 px-4">Campagne</th>
-                <th className="py-3 px-3">Statut</th>
-                <th className="py-3 px-3">🔗 Produit</th>
-                <th className="py-3 px-3 text-right">Dépense</th>
-                <th className="py-3 px-3 text-right">Impressions</th>
-                <th className="py-3 px-3 text-right">CPM</th>
-                <th className="py-3 px-3 text-right">Clics / CTR</th>
-                <th className="py-3 px-3 text-right">CPC</th>
-                <th className="py-3 px-3 text-right">Résultats</th>
-                <th className="py-3 px-4 text-right">CPL (Coût/Rés.)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 font-medium">
-              {visibleCampaigns.length === 0 ? (
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* SUB-TAB 2: CAMPAGNES & PERFORMANCES                                */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {activeSubTab === 'campaigns' && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+          <div className="p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                <TrendingUp className="w-5 h-5 text-indigo-600" />
+                Performances par Campagne ({visibleCampaigns.length})
+              </h3>
+              <p className="text-xs text-slate-500">
+                Associez chaque campagne à son produit en 1 clic pour ventiler automatiquement les paiements PAID dans Finances.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  placeholder="Rechercher campagne..."
+                  className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                />
+              </div>
+
+              <select
+                value={campaignProductFilter}
+                onChange={e => setCampaignProductFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold bg-white cursor-pointer"
+              >
+                <option value="ALL">Tous les produits</option>
+                {knownProducts.map(prod => (
+                  <option key={prod} value={prod}>{prod}</option>
+                ))}
+                <option value="Non assigné">⚠️ Non assigné</option>
+              </select>
+
+              <div className="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-bold">
+                {[
+                  { id: 'ALL', label: 'Toutes' },
+                  { id: 'SPENT', label: 'Avec Dépense' },
+                  { id: 'ACTIVE', label: '🟢 Actives' },
+                  { id: 'PAUSED', label: '⏸️ Pausées' }
+                ].map(f => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setCampaignStatusFilter(f.id)}
+                    className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all ${
+                      campaignStatusFilter === f.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 uppercase tracking-wider text-[10px]">
                 <tr>
-                  <td colSpan="10" className="py-10 text-center text-slate-400">
-                    Aucune campagne trouvée pour ce filtre.
-                  </td>
+                  <th className="py-3 px-4">Campagne</th>
+                  <th className="py-3 px-3">Statut</th>
+                  <th className="py-3 px-3">🔗 Produit</th>
+                  <th className="py-3 px-3 text-right">Dépense</th>
+                  <th className="py-3 px-3 text-right">Impressions / CPM</th>
+                  <th className="py-3 px-3 text-right">Clics / CTR</th>
+                  <th className="py-3 px-3 text-right">CPC</th>
+                  <th className="py-3 px-3 text-right">Résultats</th>
+                  <th className="py-3 px-3 text-right">CPL</th>
+                  <th className="py-3 px-4 text-center">Perf</th>
                 </tr>
-              ) : (
-                visibleCampaigns.map(c => (
-                  <tr key={c.campaignId} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3 px-4 max-w-[280px]">
-                      <div className="font-bold text-slate-900 leading-snug">{c.campaignName}</div>
-                      <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                        {c.accountName} {c.dailyBudgetMad > 0 ? `• Budget ${c.dailyBudgetMad} DH/j` : ''}
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-                        c.status === 'ACTIVE'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : c.status === 'PAUSED'
-                          ? 'bg-slate-100 text-slate-600'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}>
-                        {c.status === 'ACTIVE' ? '🟢 ACTIVE' : c.status === 'PAUSED' ? '⏸️ PAUSED' : c.status}
-                      </span>
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <Link2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <select
-                          value={c.produit || 'Non assigné'}
-                          disabled={mappingCampaignId === c.campaignId}
-                          onChange={e => handleMapProduct(c.campaignId, e.target.value)}
-                          className={`px-2 py-1 rounded-lg border text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/20 ${
-                            c.produit && c.produit !== 'Non assigné'
-                              ? 'bg-blue-50 border-blue-200 text-blue-800'
-                              : 'bg-amber-50 border-amber-200 text-amber-800'
-                          }`}
-                        >
-                          <option value="Non assigné">— Assigner —</option>
-                          {knownProducts.map(prod => (
-                            <option key={prod} value={prod}>{prod}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 text-right whitespace-nowrap">
-                      <div className="font-black text-blue-700">{c.spendMad.toLocaleString()} DH</div>
-                      {c.currency !== 'MAD' && c.spendNative > 0 && (
-                        <div className="text-[10px] text-slate-400">{c.spendNative} {c.currency}</div>
-                      )}
-                    </td>
-                    <td className="py-3 px-3 text-right text-slate-600 whitespace-nowrap">
-                      {c.impressions > 0 ? c.impressions.toLocaleString() : '—'}
-                    </td>
-                    <td className="py-3 px-3 text-right text-slate-600 whitespace-nowrap">
-                      {c.cpm > 0 ? `${c.cpm} DH` : '—'}
-                    </td>
-                    <td className="py-3 px-3 text-right whitespace-nowrap">
-                      <div className="font-bold text-slate-800">{c.clicks > 0 ? c.clicks.toLocaleString() : '—'}</div>
-                      {c.ctr > 0 && <div className="text-[10px] text-indigo-600 font-bold">{c.ctr}% CTR</div>}
-                    </td>
-                    <td className="py-3 px-3 text-right text-slate-600 whitespace-nowrap">
-                      {c.cpc > 0 ? `${c.cpc} DH` : '—'}
-                    </td>
-                    <td className="py-3 px-3 text-right whitespace-nowrap">
-                      {c.results > 0 ? (
-                        <div>
-                          <div className="font-black text-slate-900">{c.results.toLocaleString()}</div>
-                          <div className="text-[10px] text-slate-400">{c.resultType}</div>
-                        </div>
-                      ) : '—'}
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      {c.cpl > 0 ? (
-                        <span className={`px-2 py-0.5 rounded-md font-black text-[11px] ${
-                          c.cpl <= 5 ? 'bg-emerald-100 text-emerald-800' : c.cpl <= 25 ? 'bg-blue-100 text-blue-800' : 'bg-rose-100 text-rose-800'
-                        }`}>
-                          {c.cpl} DH
-                        </span>
-                      ) : '—'}
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-medium">
+                {visibleCampaigns.length === 0 ? (
+                  <tr>
+                    <td colSpan="10" className="py-10 text-center text-slate-400">
+                      Aucune campagne trouvée pour ce filtre.
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* SECTION 3: PAIEMENTS META (PAID UNIQUEMENT -> SYNCHRONISÉS DANS FINANCES) */}
-      <div className="bg-white rounded-2xl border border-emerald-200/80 shadow-xs overflow-hidden">
-        <div className="p-5 border-b border-slate-100 bg-gradient-to-r from-emerald-50/60 via-white to-blue-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-              <CreditCard className="w-5 h-5 text-emerald-600" />
-              Paiements Meta Prélevés — Statut PAID uniquement ({filteredPaidPayments.length})
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Seuls les paiements avec le statut <strong>PAID</strong> (réellement prélevés sur votre carte) sont enregistrés automatiquement dans <strong>Finances → ADS spent</strong>.
-            </p>
+                ) : (
+                  visibleCampaigns.map(c => {
+                    let perfBadge = null;
+                    if (c.spendMad > 0 && c.results > 0) {
+                      if (c.cpl <= 3) perfBadge = { label: '🔥 Top', cls: 'bg-emerald-100 text-emerald-800' };
+                      else if (c.cpl <= 25) perfBadge = { label: '✅ Bon', cls: 'bg-blue-100 text-blue-800' };
+                      else perfBadge = { label: '⚠️ Cher', cls: 'bg-rose-100 text-rose-800' };
+                    }
+                    return (
+                      <tr key={c.campaignId} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-4 max-w-[260px]">
+                          <div className="font-bold text-slate-900 leading-snug">{c.campaignName}</div>
+                          <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                            {c.accountName} {c.dailyBudgetMad > 0 ? `• Budget ${c.dailyBudgetMad} DH/j` : ''}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                            c.status === 'ACTIVE'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : c.status === 'PAUSED'
+                              ? 'bg-slate-100 text-slate-600'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}>
+                            {c.status === 'ACTIVE' ? '🟢 ACTIVE' : c.status === 'PAUSED' ? '⏸️ PAUSED' : c.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <Link2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <select
+                              value={c.produit || 'Non assigné'}
+                              disabled={mappingCampaignId === c.campaignId}
+                              onChange={e => handleMapProduct(c.campaignId, e.target.value)}
+                              className={`px-2 py-1 rounded-lg border text-xs font-bold cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500/20 ${
+                                c.produit && c.produit !== 'Non assigné'
+                                  ? 'bg-blue-50 border-blue-200 text-blue-800'
+                                  : 'bg-amber-50 border-amber-200 text-amber-800'
+                              }`}
+                            >
+                              <option value="Non assigné">— Assigner —</option>
+                              {knownProducts.map(prod => (
+                                <option key={prod} value={prod}>{prod}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          <div className="font-black text-blue-700">{c.spendMad.toLocaleString()} DH</div>
+                          {c.currency !== 'MAD' && c.spendNative > 0 && (
+                            <div className="text-[10px] text-slate-400">{c.spendNative} {c.currency}</div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          <div className="text-slate-700 font-semibold">{c.impressions > 0 ? c.impressions.toLocaleString() : '—'}</div>
+                          {c.cpm > 0 && <div className="text-[10px] text-slate-400">CPM {c.cpm} DH</div>}
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          <div className="font-bold text-slate-800">{c.clicks > 0 ? c.clicks.toLocaleString() : '—'}</div>
+                          {c.ctr > 0 && <div className="text-[10px] text-indigo-600 font-bold">{c.ctr}% CTR</div>}
+                        </td>
+                        <td className="py-3 px-3 text-right text-slate-600 whitespace-nowrap">
+                          {c.cpc > 0 ? `${c.cpc} DH` : '—'}
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          {c.results > 0 ? (
+                            <div>
+                              <div className="font-black text-slate-900">{c.results.toLocaleString()}</div>
+                              <div className="text-[10px] text-slate-400">{c.resultType}</div>
+                            </div>
+                          ) : '—'}
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          {c.cpl > 0 ? (
+                            <span className="font-black text-purple-700">{c.cpl} DH</span>
+                          ) : '—'}
+                        </td>
+                        <td className="py-3 px-4 text-center whitespace-nowrap">
+                          {perfBadge ? (
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${perfBadge.cls}`}>
+                              {perfBadge.label}
+                            </span>
+                          ) : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
-          <div className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-right shrink-0 shadow-xs">
-            <div className="text-[10px] font-bold uppercase text-emerald-100">Total Prélevé (PAID)</div>
-            <div className="text-lg font-black">{totalPaidMad.toLocaleString()} DH</div>
-          </div>
         </div>
+      )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 uppercase tracking-wider text-[10px]">
-              <tr>
-                <th className="py-3 px-4">Date & Heure</th>
-                <th className="py-3 px-3">Statut Paiement</th>
-                <th className="py-3 px-3">Carte / Méthode</th>
-                <th className="py-3 px-3">Transaction ID</th>
-                <th className="py-3 px-3 text-right">Montant Devise</th>
-                <th className="py-3 px-4 text-right">Montant Finances (DH)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 font-medium">
-              {filteredPaidPayments.length === 0 ? (
-                <tr>
-                  <td colSpan="6" className="py-8 text-center text-slate-400">
-                    Aucun paiement PAID détecté sur cette période. Cliquez sur <strong>Sync 30j</strong> ou <strong>90j</strong>.
-                  </td>
-                </tr>
-              ) : (
-                filteredPaidPayments.map(p => (
-                  <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">
-                      {p.eventTime ? new Date(p.eventTime).toLocaleString('fr-FR') : p.date}
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
-                        <CheckCircle2 className="w-3 h-3" /> PAID • Dans Finances
-                      </span>
-                    </td>
-                    <td className="py-3 px-3 text-slate-700 font-bold whitespace-nowrap">
-                      {p.paymentMethod || p.accountName || '—'}
-                    </td>
-                    <td className="py-3 px-3 font-mono text-[11px] text-slate-500">
-                      {p.transactionId}
-                    </td>
-                    <td className="py-3 px-3 text-right text-slate-600 font-bold whitespace-nowrap">
-                      {p.amountNative.toLocaleString()} {p.currency}
-                    </td>
-                    <td className="py-3 px-4 text-right font-black text-rose-600 whitespace-nowrap">
-                      -{p.amountMad.toLocaleString()} DH
-                    </td>
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* SUB-TAB 3: PAIEMENTS PAID & JOURNAL QUOTIDIEN                      */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {activeSubTab === 'payments' && (
+        <div className="space-y-6">
+          {/* Paid Payments Table */}
+          <div className="bg-white rounded-2xl border border-emerald-200/80 shadow-xs overflow-hidden">
+            <div className="p-5 border-b border-slate-100 bg-gradient-to-r from-emerald-50/60 via-white to-blue-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <CreditCard className="w-5 h-5 text-emerald-600" />
+                  Paiements Meta Prélevés — Statut PAID uniquement ({filteredPaidPayments.length})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Chaque paiement <strong>PAID</strong> est ventilé automatiquement par produit dans <strong>Finances → ADS spent</strong>.
+                </p>
+              </div>
+              <div className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-right shrink-0 shadow-xs">
+                <div className="text-[10px] font-bold uppercase text-emerald-100">Total Prélevé (PAID)</div>
+                <div className="text-lg font-black">{totalPaidMad.toLocaleString()} DH</div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="py-3 px-4">Date & Heure</th>
+                    <th className="py-3 px-3">Statut</th>
+                    <th className="py-3 px-3">Carte</th>
+                    <th className="py-3 px-3">Répartition Produits (Finances)</th>
+                    <th className="py-3 px-3 text-right">Montant Devise</th>
+                    <th className="py-3 px-4 text-right">Total Finances</th>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-medium">
+                  {filteredPaidPayments.length === 0 ? (
+                    <tr>
+                      <td colSpan="6" className="py-8 text-center text-slate-400">
+                        Aucun paiement PAID sur cette période. Cliquez sur <strong>Sync 30j</strong> ou <strong>90j</strong>.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPaidPayments.map(p => (
+                      <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">
+                          <div>{p.eventTime ? new Date(p.eventTime).toLocaleString('fr-FR') : p.date}</div>
+                          <div className="text-[10px] text-slate-400">Tx: {p.transactionId}</div>
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                            <CheckCircle2 className="w-3 h-3" /> PAID
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-slate-700 font-bold whitespace-nowrap">
+                          {p.paymentMethod || p.accountName || '—'}
+                        </td>
+                        <td className="py-3 px-3">
+                          {Array.isArray(p.productSplits) && p.productSplits.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {p.productSplits.map(sp => (
+                                <span
+                                  key={sp.produit}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black bg-blue-50 text-blue-800 border border-blue-200"
+                                >
+                                  {sp.produit}: {sp.amountMad} DH ({sp.sharePct}%)
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 text-[11px]">Synchronisé dans Finances</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right text-slate-600 font-bold whitespace-nowrap">
+                          {p.amountNative.toLocaleString()} {p.currency}
+                        </td>
+                        <td className="py-3 px-4 text-right font-black text-rose-600 whitespace-nowrap">
+                          -{p.amountMad.toLocaleString()} DH
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Daily Spend Journal */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="p-5 border-b border-slate-100">
+              <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-blue-600" />
+                Journal Quotidien des Dépenses ({dailyJournal.length} jours)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Suivi jour par jour du budget dépensé, des résultats et du CPL moyen.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200 uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="py-3 px-4">Date</th>
+                    <th className="py-3 px-3 text-center">Campagnes</th>
+                    <th className="py-3 px-3 text-right">Dépense (DH)</th>
+                    <th className="py-3 px-3 text-right">Impressions</th>
+                    <th className="py-3 px-3 text-right">Clics / CTR</th>
+                    <th className="py-3 px-3 text-right">Résultats</th>
+                    <th className="py-3 px-4 text-right">CPL Moyen</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-medium">
+                  {dailyJournal.length === 0 ? (
+                    <tr>
+                      <td colSpan="7" className="py-8 text-center text-slate-400">
+                        Aucune dépense journalière sur cette période.
+                      </td>
+                    </tr>
+                  ) : (
+                    dailyJournal.map(d => (
+                      <tr key={d.date} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-4 font-mono font-bold text-slate-800 whitespace-nowrap">{d.date}</td>
+                        <td className="py-3 px-3 text-center text-slate-600">{d.campaignsCount}</td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          <span className="font-black text-blue-700">{d.spendMad.toLocaleString()} DH</span>
+                          {d.currency !== 'MAD' && (
+                            <span className="text-[10px] text-slate-400 ml-1">({d.spendNative} {d.currency})</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right text-slate-600 whitespace-nowrap">{d.impressions.toLocaleString()}</td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          <span className="font-bold text-slate-800">{d.clicks.toLocaleString()}</span>
+                          <span className="text-[10px] text-indigo-600 ml-1 font-bold">({d.ctr}%)</span>
+                        </td>
+                        <td className="py-3 px-3 text-right font-black text-slate-900 whitespace-nowrap">{d.results.toLocaleString()}</td>
+                        <td className="py-3 px-4 text-right font-black text-purple-700 whitespace-nowrap">
+                          {d.cpl > 0 ? `${d.cpl} DH` : '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -583,6 +583,11 @@ export async function fetchMetaAdsSummary() {
   return res.json();
 }
 
+export async function fetchMetaTokenStatus() {
+  const res = await authFetch(`${API_BASE}/meta-ads/token-status`);
+  return res.json();
+}
+
 export async function mapMetaCampaignProduct(campaignId, produit) {
   const res = await authFetch(`${API_BASE}/meta-ads/map-product`, {
     method: 'POST',

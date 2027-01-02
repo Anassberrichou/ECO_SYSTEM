@@ -1462,6 +1462,18 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
                   {metaTestResult.success ? <CheckCircle className="w-4 h-4 text-emerald-600" /> : <AlertCircle className="w-4 h-4 text-rose-600" />}
                   <span>{metaTestResult.message}</span>
                 </div>
+                {metaTestResult.tokenInfo && (
+                  <div className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-white/80 border border-slate-200/70 inline-flex items-center gap-1.5">
+                    <span>🔑</span>
+                    <span>
+                      {metaTestResult.tokenInfo.isNeverExpiring
+                        ? 'Token permanent (n’expire jamais)'
+                        : metaTestResult.tokenInfo.expiresAt
+                        ? `Token valide encore ${metaTestResult.tokenInfo.daysRemaining} jour(s) — expire le ${new Date(metaTestResult.tokenInfo.expiresAt).toLocaleDateString('fr-FR')} (alerte WhatsApp auto à J-7 et J-2)`
+                        : 'Statut token vérifié'}
+                    </span>
+                  </div>
+                )}
                 {Array.isArray(metaTestResult.accounts) && metaTestResult.accounts.length > 0 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                     {metaTestResult.accounts.map(acc => (

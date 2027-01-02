@@ -75,6 +75,78 @@ async function graphGet(pathWithQuery, accessToken) {
   return json;
 }
 
+async function checkTokenStatus(settings = {}) {
+  const token = String(settings.metaAccessToken || '').trim();
+  if (!token) {
+    return {
+      configured: false,
+      valid: false,
+      status: 'MISSING',
+      daysRemaining: null,
+      expiresAt: null,
+      message: 'Aucun token Meta configuré'
+    };
+  }
+
+  try {
+    const res = await fetch(
+      `${GRAPH_BASE}/debug_token?input_token=${encodeURIComponent(token)}&access_token=${encodeURIComponent(token)}`
+    );
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.error || !json.data) {
+      const code = json.error?.code;
+      const msg = json.error?.message || `HTTP ${res.status}`;
+      return {
+        configured: true,
+        valid: false,
+        status: code === 190 ? 'EXPIRED' : 'INVALID',
+        daysRemaining: 0,
+        expiresAt: null,
+        message: msg,
+        checkedAt: new Date().toISOString()
+      };
+    }
+
+    const d = json.data;
+    const isValid = Boolean(d.is_valid);
+    const expSec = Number(d.expires_at) || 0;
+    const isNeverExpiring = isValid && expSec === 0;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const daysRemaining = isNeverExpiring
+      ? 9999
+      : (expSec > 0 ? Math.max(0, Math.ceil((expSec - nowSec) / 86400)) : 0);
+    const expiresAt = expSec > 0 ? new Date(expSec * 1000).toISOString() : null;
+
+    let status = 'OK';
+    if (!isValid || (!isNeverExpiring && expSec > 0 && expSec <= nowSec)) status = 'EXPIRED';
+    else if (!isNeverExpiring && daysRemaining <= 2) status = 'CRITICAL';
+    else if (!isNeverExpiring && daysRemaining <= 7) status = 'WARNING';
+
+    return {
+      configured: true,
+      valid: isValid && status !== 'EXPIRED',
+      isNeverExpiring,
+      status,
+      daysRemaining,
+      expiresAt,
+      appName: d.application || '',
+      appId: d.app_id || '',
+      scopes: Array.isArray(d.scopes) ? d.scopes : [],
+      checkedAt: new Date().toISOString()
+    };
+  } catch (e) {
+    return {
+      configured: true,
+      valid: false,
+      status: 'ERROR',
+      daysRemaining: null,
+      expiresAt: null,
+      message: e.message,
+      checkedAt: new Date().toISOString()
+    };
+  }
+}
+
 async function testConnection(settings = {}) {
   const token = String(settings.metaAccessToken || '').trim();
   const accountIds = normalizeAdAccountIds(settings.metaAdAccountIds);
@@ -134,10 +206,13 @@ async function testConnection(settings = {}) {
     };
   }
 
+  const tokenInfo = await checkTokenStatus(settings);
+
   return {
     success: true,
     message: `Connecté à ${accounts.length} compte(s) Meta Ads : ${accounts.map(a => `${a.name} (${a.currency})`).join(', ')}`,
     accounts,
+    tokenInfo,
     errors
   };
 }
@@ -385,6 +460,7 @@ async function fetchMetaAdsData(settings = {}, options = {}, productNames = []) 
     .sort((a, b) => b.spendMad - a.spendMad);
 
   paidPayments.sort((a, b) => String(b.eventTime || b.date).localeCompare(String(a.eventTime || a.date)));
+  const tokenInfo = await checkTokenStatus(settings);
 
   return {
     success: true,
@@ -394,6 +470,7 @@ async function fetchMetaAdsData(settings = {}, options = {}, productNames = []) 
     campaigns,
     dailyRows,
     paidPayments,
+    tokenInfo,
     errors
   };
 }
@@ -401,6 +478,7 @@ async function fetchMetaAdsData(settings = {}, options = {}, productNames = []) 
 module.exports = {
   normalizeAdAccountIds,
   autoMatchProduct,
+  checkTokenStatus,
   testConnection,
   fetchMetaAdsData
 };

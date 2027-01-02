@@ -2298,17 +2298,98 @@ async function syncMetaAdsToDb(options = {}) {
     accounts: result.accounts,
     campaigns: result.campaigns,
     dailyRows: mergedDaily.slice(0, 1500),
-    paidPayments: mergedPayments.slice(0, 500)
+    paidPayments: mergedPayments.slice(0, 500),
+    tokenInfo: result.tokenInfo || settings.metaTokenInfo || null
   };
 
-  db.updateSettings({ metaAdsData });
+  db.updateSettings({
+    metaAdsData,
+    ...(result.tokenInfo ? { metaTokenInfo: result.tokenInfo } : {})
+  });
   db.logAction('META_ADS_SYNC', `Sync Meta Ads (${result.range.since} → ${result.range.until}): ${result.campaigns.length} campagnes, ${mergedPayments.length} paiements PAID ventilés en ${upsertedCount} lignes produit dans Finances.`);
+
+  if (result.tokenInfo) {
+    checkMetaTokenAndNotify(result.tokenInfo).catch(() => {});
+  }
 
   return {
     ...result,
     upsertedCount,
     metaAdsData
   };
+}
+
+async function checkMetaTokenAndNotify(prefetchedTokenInfo = null) {
+  const settings = db.getSettings();
+  const token = String(settings.metaAccessToken || '').trim();
+  if (!token) return null;
+
+  const tokenInfo = prefetchedTokenInfo || await metaAdsService.checkTokenStatus(settings);
+  if (tokenInfo) {
+    db.updateSettings({ metaTokenInfo: tokenInfo });
+  }
+
+  if (!tokenInfo || !['WARNING', 'CRITICAL', 'EXPIRED'].includes(tokenInfo.status)) {
+    return tokenInfo;
+  }
+
+  const phonesRaw = String(settings.dailyReportPhones || '').trim();
+  if (!phonesRaw) return tokenInfo;
+
+  const fingerprint = token.slice(-16);
+  const sentState = settings.metaTokenAlertsSent?.fingerprint === fingerprint
+    ? { ...settings.metaTokenAlertsSent }
+    : { fingerprint, sent7d: false, sent2d: false, sentExpired: false };
+
+  let alertKey = null;
+  let alertMsg = '';
+  const expDateFr = tokenInfo.expiresAt
+    ? new Date(tokenInfo.expiresAt).toLocaleDateString('fr-FR', { timeZone: 'Africa/Casablanca' })
+    : 'bientôt';
+
+  if (tokenInfo.status === 'EXPIRED' && !sentState.sentExpired) {
+    alertKey = 'sentExpired';
+    alertMsg =
+      `🔴 *تنبيه مهم — Meta Ads Token سالا!*\n\n` +
+      `الـ Token ديال Meta Ads (${tokenInfo.appName || 'ECO_SYSTEM'}) سالا ووقف Sync الأوتوماتيكي ديال المصاريف.\n\n` +
+      `🔄 *باش تجدّدو فـ 30 ثانية:*\n` +
+      `1. دخل لـ https://developers.facebook.com/apps/\n` +
+      `2. Marketing API → Tools → علم على ads_read → Get Token\n` +
+      `3. لصقو فـ Paramètres → 📣 Meta Ads API ودير Enregistrer.`;
+  } else if (tokenInfo.status === 'CRITICAL' && !sentState.sent2d) {
+    alertKey = 'sent2d';
+    alertMsg =
+      `🚨 *تنبيه — Meta Ads Token باقي ليه ${tokenInfo.daysRemaining} يوم فقط!*\n\n` +
+      `غيسالي نهار *${expDateFr}*.\n` +
+      `جدّدو من دابا باش ما يتوقفش Sync ديال المصاريف فـ Finances:\n` +
+      `👉 https://developers.facebook.com/apps/ (Marketing API → Tools → Get Token)`;
+  } else if (tokenInfo.status === 'WARNING' && !sentState.sent7d) {
+    alertKey = 'sent7d';
+    alertMsg =
+      `⚠️ *تذكير — Meta Ads Token قرب يسالي*\n\n` +
+      `باقي ليه *${tokenInfo.daysRemaining} أيام* (غيسالي نهار *${expDateFr}*).\n` +
+      `ملي تلقى دقيقة، جدّدو من Marketing API → Tools وحطو فـ Paramètres → 📣 Meta Ads API.`;
+  }
+
+  if (alertKey && alertMsg) {
+    const phones = phonesRaw.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
+    let anySent = false;
+    for (const phone of phones) {
+      try {
+        const waRes = await whatsappService.sendMessage(phone, alertMsg, settings);
+        if (waRes?.success) anySent = true;
+      } catch (e) {
+        console.error('Meta token WA alert error:', e.message);
+      }
+    }
+    if (anySent) {
+      sentState[alertKey] = true;
+      db.updateSettings({ metaTokenAlertsSent: sentState });
+      db.logAction('META_TOKEN_ALERT', `Alerte WhatsApp envoyée (${tokenInfo.status}, ${tokenInfo.daysRemaining}j restants).`);
+    }
+  }
+
+  return tokenInfo;
 }
 
 app.post('/api/meta-ads/test', async (req, res) => {
@@ -2344,8 +2425,18 @@ app.get('/api/meta-ads/summary', (req, res) => {
       success: true,
       configured: Boolean(settings.metaAccessToken && settings.metaAdAccountIds),
       data: settings.metaAdsData || null,
+      tokenInfo: settings.metaTokenInfo || settings.metaAdsData?.tokenInfo || null,
       campaignProductMap: settings.metaCampaignProductMap || {}
     });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/meta-ads/token-status', async (req, res) => {
+  try {
+    const tokenInfo = await checkMetaTokenAndNotify();
+    res.json({ success: true, tokenInfo });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -2472,6 +2563,15 @@ setInterval(async () => {
     console.error('Meta Ads auto-sync error:', e.message);
   }
 }, 60 * 60 * 1000);
+
+// Check Meta Ads Token expiration every 6 hours and send WhatsApp alert if <= 7d / <= 2d / expired
+setInterval(async () => {
+  try {
+    await checkMetaTokenAndNotify();
+  } catch (e) {
+    console.error('Meta token check scheduler error:', e.message);
+  }
+}, 6 * 60 * 60 * 1000);
 
 // Periodic background auto-sync every 30 minutes if enabled
 setInterval(async () => {
