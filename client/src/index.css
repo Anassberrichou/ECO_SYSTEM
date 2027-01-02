@@ -129,112 +129,121 @@
 }
 
 /* ═══════════════════════════════════════════════════════════
-   GLOBAL DARK-MODE ADAPTATION FOR ALL TABS & MODALS
-   Ensures Leads, Orders, Inventory, Finances, Meta Ads, etc.
-   look native and eye-friendly in Obsidian Lime & Northpay Amber
+   GLOBAL DARK-MODE ADAPTATION FOR ALL TABS, TABLES & MODALS
+   Catches all Tailwind light surfaces + opacity variants (/20, /50, /80, /90)
+   so Commandes, Leads, Inventaire, Finances, Meta Ads, etc. look native.
    ═══════════════════════════════════════════════════════════ */
 
-[data-theme="obsidian-lime"] .app-shell,
-[data-theme="northpay-amber"] .app-shell {
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) .app-shell {
   background-color: var(--app-bg);
   color: var(--text-main);
 }
 
-[data-theme="obsidian-lime"] .bg-white,
-[data-theme="northpay-amber"] .bg-white,
-[data-theme="obsidian-lime"] .bg-white\/95,
-[data-theme="northpay-amber"] .bg-white\/95,
-[data-theme="obsidian-lime"] .bg-white\/90,
-[data-theme="northpay-amber"] .bg-white\/90 {
+/* All white surfaces (including bg-white/80, bg-white/95, etc.) */
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) [class*="bg-white"] {
   background-color: var(--card-bg) !important;
 }
 
-[data-theme="obsidian-lime"] .bg-slate-50,
-[data-theme="northpay-amber"] .bg-slate-50,
-[data-theme="obsidian-lime"] .bg-slate-50\/80,
-[data-theme="northpay-amber"] .bg-slate-50\/80,
-[data-theme="obsidian-lime"] .bg-slate-50\/70,
-[data-theme="northpay-amber"] .bg-slate-50\/70,
-[data-theme="obsidian-lime"] .bg-slate-50\/50,
-[data-theme="northpay-amber"] .bg-slate-50\/50 {
+/* All light gray/slate surfaces & opacity modifiers */
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(
+  [class*="bg-slate-50"],
+  [class*="bg-gray-50"],
+  [class*="bg-zinc-50"],
+  [class*="bg-slate-100"],
+  [class*="bg-gray-100"],
+  [class*="bg-slate-200"]
+) {
   background-color: var(--card-subtle) !important;
 }
 
-[data-theme="obsidian-lime"] .bg-slate-100,
-[data-theme="northpay-amber"] .bg-slate-100,
-[data-theme="obsidian-lime"] .hover\:bg-slate-100:hover,
-[data-theme="northpay-amber"] .hover\:bg-slate-100:hover,
-[data-theme="obsidian-lime"] .hover\:bg-slate-50:hover,
-[data-theme="northpay-amber"] .hover\:bg-slate-50:hover,
-[data-theme="obsidian-lime"] .hover\:bg-slate-50\/70:hover,
-[data-theme="northpay-amber"] .hover\:bg-slate-50\/70:hover {
+/* Native dark tables & rows (Commandes, Leads, Retours, Inventaire, Finances) */
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) table {
+  background-color: var(--card-bg) !important;
+  color: var(--text-main) !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) thead,
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) thead tr {
   background-color: var(--card-subtle) !important;
 }
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) tbody,
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) tbody tr {
+  background-color: var(--card-bg) !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) tbody tr:hover {
+  background-color: var(--card-subtle) !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) tbody tr[class*="bg-emerald-50"] {
+  background-color: rgba(16, 185, 129, 0.07) !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) tbody tr[class*="bg-rose-50"] {
+  background-color: rgba(244, 63, 94, 0.08) !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) tbody tr[class*="bg-amber-50"] {
+  background-color: rgba(245, 158, 11, 0.08) !important;
+}
 
-[data-theme="obsidian-lime"] .border-slate-200,
-[data-theme="northpay-amber"] .border-slate-200,
-[data-theme="obsidian-lime"] .border-slate-200\/90,
-[data-theme="northpay-amber"] .border-slate-200\/90,
-[data-theme="obsidian-lime"] .border-slate-200\/80,
-[data-theme="northpay-amber"] .border-slate-200\/80,
-[data-theme="obsidian-lime"] .border-slate-100,
-[data-theme="northpay-amber"] .border-slate-100,
-[data-theme="obsidian-lime"] .divide-slate-100 > :not(:last-child),
-[data-theme="northpay-amber"] .divide-slate-100 > :not(:last-child),
-[data-theme="obsidian-lime"] .divide-slate-200 > :not(:last-child),
-[data-theme="northpay-amber"] .divide-slate-200 > :not(:last-child) {
+/* Subtle dark borders & dividers */
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(
+  [class*="border-slate-"],
+  [class*="border-gray-"],
+  [class*="border-zinc-2"]
+) {
+  border-color: var(--card-border) !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.divide-slate-100, .divide-slate-200) > :not(:last-child) {
   border-color: var(--card-border) !important;
 }
 
-[data-theme="obsidian-lime"] .text-slate-900,
-[data-theme="northpay-amber"] .text-slate-900,
-[data-theme="obsidian-lime"] .text-slate-800,
-[data-theme="northpay-amber"] .text-slate-800 {
+/* Crisp readable text hierarchy */
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-slate-900, .text-slate-800, .text-gray-900, .text-gray-800) {
   color: var(--text-main) !important;
 }
-
-[data-theme="obsidian-lime"] .text-slate-700,
-[data-theme="northpay-amber"] .text-slate-700,
-[data-theme="obsidian-lime"] .text-slate-600,
-[data-theme="northpay-amber"] .text-slate-600 {
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-slate-700, .text-slate-600, .text-gray-700, .text-gray-600) {
   color: #cbd5e1 !important;
 }
-
-[data-theme="obsidian-lime"] .text-slate-500,
-[data-theme="northpay-amber"] .text-slate-500,
-[data-theme="obsidian-lime"] .text-slate-400,
-[data-theme="northpay-amber"] .text-slate-400 {
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-slate-500, .text-slate-400, .text-gray-500, .text-gray-400) {
   color: var(--text-muted) !important;
 }
 
-[data-theme="obsidian-lime"] input,
-[data-theme="obsidian-lime"] select,
-[data-theme="obsidian-lime"] textarea,
-[data-theme="northpay-amber"] input,
-[data-theme="northpay-amber"] select,
-[data-theme="northpay-amber"] textarea {
+/* Pastel status badges & tinted cards -> rich translucent dark badges */
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is([class*="bg-emerald-50"], [class*="bg-emerald-100"], [class*="bg-green-50"], [class*="bg-green-100"]) {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is([class*="bg-rose-50"], [class*="bg-rose-100"], [class*="bg-red-50"], [class*="bg-red-100"]) {
+  background-color: rgba(244, 63, 94, 0.14) !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is([class*="bg-amber-50"], [class*="bg-amber-100"], [class*="bg-yellow-50"], [class*="bg-yellow-100"]) {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is([class*="bg-blue-50"], [class*="bg-blue-100"], [class*="bg-indigo-50"], [class*="bg-indigo-100"], [class*="bg-purple-50"], [class*="bg-purple-100"]) {
+  background-color: rgba(99, 102, 241, 0.16) !important;
+}
+
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-emerald-700, .text-emerald-800, .text-emerald-900, .text-green-700, .text-green-800) {
+  color: #34d399 !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-rose-700, .text-rose-800, .text-rose-900, .text-red-700, .text-red-800) {
+  color: #fb7185 !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-amber-700, .text-amber-800, .text-amber-900, .text-amber-950) {
+  color: #fbbf24 !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(.text-blue-700, .text-blue-800, .text-indigo-700, .text-indigo-800, .text-purple-700) {
+  color: #a5b4fc !important;
+}
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is([class*="border-emerald-2"], [class*="border-rose-2"], [class*="border-amber-2"], [class*="border-indigo-2"], [class*="border-blue-2"]) {
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+/* Inputs, selects, textareas */
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) :is(input, select, textarea) {
   background-color: var(--card-subtle) !important;
   color: var(--text-main) !important;
   border-color: var(--card-border) !important;
 }
-
-[data-theme="obsidian-lime"] .bg-emerald-50,
-[data-theme="northpay-amber"] .bg-emerald-50 {
-  background-color: rgba(16, 185, 129, 0.14) !important;
-}
-[data-theme="obsidian-lime"] .bg-rose-50,
-[data-theme="northpay-amber"] .bg-rose-50 {
-  background-color: rgba(244, 63, 94, 0.14) !important;
-}
-[data-theme="obsidian-lime"] .bg-amber-50,
-[data-theme="northpay-amber"] .bg-amber-50 {
-  background-color: rgba(245, 158, 11, 0.14) !important;
-}
-[data-theme="obsidian-lime"] .bg-indigo-50,
-[data-theme="northpay-amber"] .bg-indigo-50,
-[data-theme="obsidian-lime"] .bg-blue-50,
-[data-theme="northpay-amber"] .bg-blue-50 {
-  background-color: rgba(59, 130, 246, 0.14) !important;
+:is([data-theme="obsidian-lime"], [data-theme="northpay-amber"]) option {
+  background-color: var(--card-bg);
+  color: var(--text-main);
 }
 
 /* Soft tinted Eco Mint canvas */
