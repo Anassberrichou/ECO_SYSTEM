@@ -191,7 +191,7 @@ export function Sidebar({
   return (
     <>
       {/* Mobile Header */}
-      <header className="lg:hidden bg-white/95 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-30 px-4 h-14 flex items-center justify-between">
+      <header className="lg:hidden top-header-bar backdrop-blur-md sticky top-0 z-30 px-3 h-14 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <button
             onClick={() => setIsMobileOpen(true)}

@@ -761,7 +761,7 @@ export function AiAdvisorTab({ onNavigate, onShowToast, onCountsChange }) {
 
       {/* ─── SUB-TAB 3: CHAT AI BUSINESS ─── */}
       {subTab === 'chat' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-[580px] overflow-hidden">
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-[70vh] min-h-[420px] max-h-[600px] overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
             <div className="flex items-center gap-2">
               <Bot className="w-4 h-4 text-indigo-600" />

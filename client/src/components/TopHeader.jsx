@@ -69,7 +69,7 @@ export function TopHeader({
   const totalAlerts = (stuckReturnsCount > 0 ? 1 : 0) + (unscannedCount > 0 ? 1 : 0) + (lowStockCount > 0 ? 1 : 0) + (unsentOrders > 0 ? 1 : 0);
 
   return (
-    <header className="sticky top-0 z-30 top-header-bar backdrop-blur-md px-4 sm:px-6 lg:px-8 h-14 mb-5 flex items-center justify-between gap-4">
+    <header className="lg:sticky lg:top-0 z-20 top-header-bar backdrop-blur-md px-3 sm:px-6 lg:px-8 py-2.5 lg:py-0 lg:h-14 mb-4 sm:mb-5 flex flex-wrap items-center justify-between gap-2 sm:gap-4">
       <div className="min-w-0 flex items-center gap-2.5">
         <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
           {currentMeta.title}
