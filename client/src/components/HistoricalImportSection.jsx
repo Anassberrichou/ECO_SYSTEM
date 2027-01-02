@@ -21,7 +21,8 @@ import {
   exportLeadsCompleteToCSV,
   exportInventoryToCSV,
   exportExpensesCompleteToCSV,
-  exportClientsToCSV
+  exportClientsToCSV,
+  exportFullBackupXLSX
 } from '../utils/exportUtils';
 
 function extractYearMonth(raw) {
@@ -203,11 +204,30 @@ export function HistoricalImportSection({ onShowToast, onImportSuccess }) {
             <button
               type="button"
               disabled={loadingBackup || !backupData}
+              onClick={() => {
+                exportFullBackupXLSX({
+                  orders: scopedOrders,
+                  leads: scopedLeads,
+                  inventory: scopedInventory,
+                  expenses: scopedExpenses,
+                  monthSuffix
+                });
+                onShowToast?.('success', `📊 Backup Excel/Google Sheets (.xlsx — 5 onglets) téléchargé !`);
+              }}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black cursor-pointer shadow-sm disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>📊 Backup Complet Excel / Google Sheets (.xlsx)</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={loadingBackup || !backupData}
               onClick={handleDownloadJsonArchive}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black cursor-pointer shadow-xs disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer shadow-xs disabled:opacity-50"
             >
               <Archive className="w-3.5 h-3.5" />
-              <span>📦 Backup Complet (.JSON)</span>
+              <span>.JSON</span>
             </button>
           </div>
         </div>
@@ -227,7 +247,7 @@ export function HistoricalImportSection({ onShowToast, onImportSuccess }) {
               <Package className="w-4 h-4" />
               <Download className="w-3.5 h-3.5" />
             </div>
-            <div className="font-black text-slate-900 text-sm mt-2">Commandes CSV</div>
+            <div className="font-black text-slate-900 text-sm mt-2">Commandes Excel</div>
             <div className="text-[11px] font-bold text-blue-700">{scopedOrders.length} ligne(s) • 20 colonnes</div>
           </button>
 
@@ -244,7 +264,7 @@ export function HistoricalImportSection({ onShowToast, onImportSuccess }) {
               <Users className="w-4 h-4" />
               <Download className="w-3.5 h-3.5" />
             </div>
-            <div className="font-black text-slate-900 text-sm mt-2">Leads CSV</div>
+            <div className="font-black text-slate-900 text-sm mt-2">Leads Excel</div>
             <div className="text-[11px] font-bold text-purple-700">{scopedLeads.length} ligne(s) • 17 colonnes</div>
           </button>
 
@@ -261,7 +281,7 @@ export function HistoricalImportSection({ onShowToast, onImportSuccess }) {
               <Boxes className="w-4 h-4" />
               <Download className="w-3.5 h-3.5" />
             </div>
-            <div className="font-black text-slate-900 text-sm mt-2">Inventaire CSV</div>
+            <div className="font-black text-slate-900 text-sm mt-2">Inventaire Excel</div>
             <div className="text-[11px] font-bold text-amber-700">{scopedInventory.length} variante(s)</div>
           </button>
 
@@ -278,7 +298,7 @@ export function HistoricalImportSection({ onShowToast, onImportSuccess }) {
               <Wallet className="w-4 h-4" />
               <Download className="w-3.5 h-3.5" />
             </div>
-            <div className="font-black text-slate-900 text-sm mt-2">Finances CSV</div>
+            <div className="font-black text-slate-900 text-sm mt-2">Finances Excel</div>
             <div className="text-[11px] font-bold text-emerald-700">{scopedExpenses.length} transaction(s)</div>
           </button>
 
@@ -295,7 +315,7 @@ export function HistoricalImportSection({ onShowToast, onImportSuccess }) {
               <Heart className="w-4 h-4" />
               <Download className="w-3.5 h-3.5" />
             </div>
-            <div className="font-black text-slate-900 text-sm mt-2">Clients CRM CSV</div>
+            <div className="font-black text-slate-900 text-sm mt-2">Clients CRM Excel</div>
             <div className="text-[11px] font-bold text-rose-700">Historique & Taux</div>
           </button>
         </div>
