@@ -7,50 +7,50 @@
 
 @layer base {
   :root {
-    /* Primary Brand Colors */
-    --brand-50: #fff1f2;
-    --brand-100: #ffe4e6;
-    --brand-200: #fecdd3;
-    --brand-300: #fda4af;
-    --brand-400: #fb7185;
-    --brand-500: #f43f5e;
-    --brand-600: #e11d48;
-    --brand-700: #be123c;
-    --brand-800: #9f1239;
-    --brand-900: #881337;
+    /* Unified Noir / Slate Pro Design System (70/20/10) */
+    --brand-50: #f8fafc;
+    --brand-100: #f1f5f9;
+    --brand-200: #e2e8f0;
+    --brand-300: #cbd5e1;
+    --brand-400: #94a3b8;
+    --brand-500: #475569;
+    --brand-600: #0f172a;
+    --brand-700: #020617;
+    --brand-800: #020617;
+    --brand-900: #000000;
 
-    /* Accent (Amber/Gold) */
-    --accent-400: #fbbf24;
-    --accent-500: #f59e0b;
-    --accent-600: #d97706;
+    /* Semantic Accents */
+    --accent-400: #64748b;
+    --accent-500: #334155;
+    --accent-600: #0f172a;
 
-    /* Surface Colors — Dark Sidebar */
-    --sidebar-bg: #0c1222;
+    /* Surface Colors — Matte Obsidian Sidebar */
+    --sidebar-bg: #09090b;
     --sidebar-hover: rgba(255, 255, 255, 0.06);
-    --sidebar-active: rgba(244, 63, 94, 0.12);
-    --sidebar-border: rgba(255, 255, 255, 0.06);
-    --sidebar-text: #94a3b8;
-    --sidebar-text-active: #fff;
+    --sidebar-active: rgba(255, 255, 255, 0.11);
+    --sidebar-border: rgba(255, 255, 255, 0.07);
+    --sidebar-text: #a1a1aa;
+    --sidebar-text-active: #ffffff;
 
-    /* Glass Effect */
-    --glass-bg: rgba(255, 255, 255, 0.03);
+    /* Subtle surface */
+    --glass-bg: rgba(255, 255, 255, 0.04);
     --glass-border: rgba(255, 255, 255, 0.08);
 
-    /* Shadows */
-    --shadow-card: 0 1px 3px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.06);
-    --shadow-card-hover: 0 10px 25px rgba(0,0,0,0.08), 0 4px 10px rgba(0,0,0,0.04);
-    --shadow-elevated: 0 20px 60px rgba(0,0,0,0.15), 0 8px 20px rgba(0,0,0,0.08);
+    /* Restrained SaaS Shadows */
+    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --shadow-card-hover: 0 4px 12px rgba(15, 23, 42, 0.06);
+    --shadow-elevated: 0 16px 40px rgba(15, 23, 42, 0.12);
 
     /* Transitions */
-    --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
     --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
 
     /* Border Radius */
-    --radius-sm: 8px;
-    --radius-md: 12px;
-    --radius-lg: 16px;
-    --radius-xl: 20px;
-    --radius-2xl: 24px;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --radius-xl: 18px;
+    --radius-2xl: 20px;
   }
 
   * {
@@ -87,8 +87,8 @@
 
   /* Selection */
   ::selection {
-    background: rgba(244, 63, 94, 0.15);
-    color: #be123c;
+    background: rgba(15, 23, 42, 0.12);
+    color: #0f172a;
   }
 }
 
@@ -267,23 +267,18 @@
     -webkit-backdrop-filter: blur(16px);
   }
 
-  /* Premium card with hover */
+  /* Clean SaaS Card */
   .card-premium {
-    @apply bg-white rounded-2xl border border-slate-200/60 transition-all duration-300;
+    @apply bg-white rounded-xl border border-slate-200/90 transition-colors duration-150;
     box-shadow: var(--shadow-card);
   }
   .card-premium:hover {
-    box-shadow: var(--shadow-card-hover);
-    transform: translateY(-1px);
-    border-color: rgba(148, 163, 184, 0.3);
+    border-color: rgba(148, 163, 184, 0.45);
   }
 
-  /* Gradient text */
+  /* Crisp Brand Accent Text */
   .text-gradient-brand {
-    background: linear-gradient(135deg, #e11d48, #f59e0b);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
+    color: #e4e4e7;
   }
 
   /* Hide scrollbar but keep functionality */
@@ -297,7 +292,7 @@
 
   /* Focus ring */
   .focus-ring {
-    @apply focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500;
+    @apply focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900;
   }
 
   /* Skeleton loading */
@@ -324,61 +319,33 @@
    COMPONENT-SPECIFIC STYLES
    ═══════════════════════════════════════════════════════════ */
 
-/* Premium Sidebar */
+/* Matte Obsidian Sidebar (Unslop SaaS) */
 .sidebar-premium {
-  background: linear-gradient(180deg, #0c1222 0%, #0f172a 50%, #0c1222 100%);
-  border-right: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.sidebar-premium::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 200px;
-  background: radial-gradient(ellipse at 50% 0%, rgba(244, 63, 94, 0.08), transparent 70%);
-  pointer-events: none;
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--sidebar-border);
 }
 
 /* Sidebar nav item styles */
 .sidebar-nav-item {
-  @apply w-full flex items-center justify-between px-3 py-2.5 text-sm font-medium rounded-xl transition-all duration-200 cursor-pointer;
+  @apply w-full flex items-center justify-between px-3 py-2 text-[13px] font-medium rounded-lg transition-colors duration-150 cursor-pointer;
   color: var(--sidebar-text);
 }
 
 .sidebar-nav-item:hover {
   background: var(--sidebar-hover);
-  color: rgba(255, 255, 255, 0.9);
+  color: #f4f4f5;
 }
 
 .sidebar-nav-item.active {
   background: var(--sidebar-active);
   color: var(--sidebar-text-active);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px rgba(244, 63, 94, 0.15);
 }
 
-/* KPI Card Gradient Accent Strip */
-.kpi-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  border-radius: 16px 16px 0 0;
-  opacity: 0;
-  transition: opacity 0.3s;
+/* Restrained KPI Card (no rainbow top strips) */
+.kpi-card {
+  @apply relative;
 }
-.kpi-card:hover::before {
-  opacity: 1;
-}
-.kpi-card.blue::before { background: linear-gradient(90deg, #3b82f6, #60a5fa); }
-.kpi-card.green::before { background: linear-gradient(90deg, #10b981, #34d399); }
-.kpi-card.amber::before { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
-.kpi-card.purple::before { background: linear-gradient(90deg, #8b5cf6, #a78bfa); }
-.kpi-card.rose::before { background: linear-gradient(90deg, #e11d48, #fb7185); }
 
 /* Premium Table Styles */
 .table-premium thead {
@@ -417,33 +384,25 @@
   animation: progress-bar 4.5s linear forwards;
 }
 
-/* Premium Input */
+/* Clean Input */
 .input-premium {
-  @apply w-full px-4 py-2.5 text-sm rounded-xl border border-slate-200 bg-white transition-all duration-200;
-  @apply focus:outline-none focus:ring-2 focus:ring-rose-500/15 focus:border-rose-400;
+  @apply w-full px-3.5 py-2 text-sm rounded-lg border border-slate-200 bg-white transition-colors duration-150;
+  @apply focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900;
   @apply placeholder-slate-400;
 }
 
-/* Premium Button */
+/* Unified Primary Button (Matte Noir Pro) */
 .btn-primary {
-  @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-white transition-all duration-200 cursor-pointer active:scale-[0.97];
-  background: linear-gradient(135deg, #e11d48, #be123c);
-  box-shadow: 0 2px 8px rgba(225, 29, 72, 0.25);
-}
-.btn-primary:hover {
-  background: linear-gradient(135deg, #f43f5e, #e11d48);
-  box-shadow: 0 4px 16px rgba(225, 29, 72, 0.35);
-  transform: translateY(-1px);
+  @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 transition-colors duration-150 cursor-pointer active:scale-[0.98];
 }
 
 .btn-secondary {
-  @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all duration-200 cursor-pointer active:scale-[0.97];
-  @apply bg-slate-900 text-white hover:bg-slate-800;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.15);
+  @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors duration-150 cursor-pointer active:scale-[0.98];
+  @apply bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 hover:text-slate-900;
 }
 
 .btn-ghost {
-  @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all duration-200 cursor-pointer active:scale-[0.97];
+  @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors duration-150 cursor-pointer active:scale-[0.98];
   @apply bg-slate-100 text-slate-700 hover:bg-slate-200;
 }
 

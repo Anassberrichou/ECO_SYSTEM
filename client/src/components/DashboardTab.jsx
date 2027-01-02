@@ -3,7 +3,6 @@ import {
   TrendingUp,
   PackageCheck,
   CheckCircle2,
-  XCircle,
   Truck,
   RotateCcw,
   AlertTriangle,
@@ -13,13 +12,36 @@ import {
   Clock,
   Send,
   RefreshCw,
-  ShoppingBag,
-  Activity,
-  Zap,
-  Target
+  Bot
 } from 'lucide-react';
 import { DateFilterBar } from './DateFilterBar';
 import { filterByDate, getOrderCandidateDates, getLeadCandidateDates } from '../utils/dateUtils';
+
+function normStatus(o) {
+  const code = String(o?.statut || '').toUpperCase();
+  const label = String(o?.statutLabel || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (code.includes('DELIVERED') || code === 'PAID' || label.includes('livre') || label.includes('paye')) {
+    return 'delivered';
+  }
+  if (
+    code.includes('RETURN') ||
+    code === 'RECU_PAR_CLIENT' ||
+    code === 'CLSMM' ||
+    code.includes('REFUS') ||
+    label.includes('retour') ||
+    label.includes('refus') ||
+    label.includes('recu par client')
+  ) {
+    return 'returned';
+  }
+  if (code.includes('CANCEL') || label.includes('annul') || o?.confirmation === 'Annuler') {
+    return 'canceled';
+  }
+  return 'in_progress';
+}
 
 export function DashboardTab({
   stats,
@@ -29,8 +51,7 @@ export function DashboardTab({
   onBulkSendMaberr,
   onSyncAll,
   sendingMaberr,
-  syncing,
-  onOpenImportModal
+  syncing
 }) {
   const [dateFilter, setDateFilter] = useState('all');
   const [exactDate, setExactDate] = useState('');
@@ -42,326 +63,420 @@ export function DashboardTab({
   const agents = stats?.agentPerformance || [];
   const logs = stats?.recentLogs || [];
 
-  // Date-filtered orders & leads
-  const filteredOrders = useMemo(() => {
-    return filterByDate(
-      orders,
-      dateFilter,
-      exactDate,
-      customStart,
-      customEnd,
-      getOrderCandidateDates
-    );
-  }, [orders, dateFilter, exactDate, customStart, customEnd]);
+  const filteredOrders = useMemo(
+    () => filterByDate(orders, dateFilter, exactDate, customStart, customEnd, getOrderCandidateDates),
+    [orders, dateFilter, exactDate, customStart, customEnd]
+  );
 
-  const filteredLeads = useMemo(() => {
-    return filterByDate(
-      leads,
-      dateFilter,
-      exactDate,
-      customStart,
-      customEnd,
-      getLeadCandidateDates
-    );
-  }, [leads, dateFilter, exactDate, customStart, customEnd]);
+  const filteredLeads = useMemo(
+    () => filterByDate(leads, dateFilter, exactDate, customStart, customEnd, getLeadCandidateDates),
+    [leads, dateFilter, exactDate, customStart, customEnd]
+  );
 
-  // Compute KPIs dynamically when filtering by date
-  const isDateFiltered = dateFilter !== 'all' || !!exactDate || !!customStart;
+  const isDateFiltered = dateFilter !== 'all' || Boolean(exactDate) || Boolean(customStart);
 
+  // Accurate KPIs both globally and when date-filtered
   const kpis = useMemo(() => {
-    if (!isDateFiltered) return serverKpis;
-
     let deliveredCount = 0;
     let returnedCount = 0;
     let canceledCount = 0;
     let inProgressCount = 0;
     let deliveredRevenue = 0;
+    let projectedRevenue = 0;
 
-    filteredOrders.forEach(o => {
+    for (const o of filteredOrders) {
       const price = Number(o.prix || o.montantCOD) || 0;
-      const status = String(o.statut || '').toUpperCase();
-      const label = String(o.statutLabel || '').toLowerCase();
-
-      if (status.includes("DELIVERED") || label.includes("livré")) {
+      const st = normStatus(o);
+      if (st === 'delivered') {
         deliveredCount++;
         deliveredRevenue += price;
-      } else if (status.includes("RETURN") || label.includes("retour")) {
+        projectedRevenue += price;
+      } else if (st === 'returned') {
         returnedCount++;
-      } else if (status.includes("CANCEL") || label.includes("annul") || o.confirmation === "Annuler") {
+      } else if (st === 'canceled') {
         canceledCount++;
       } else {
         inProgressCount++;
+        projectedRevenue += price;
       }
-    });
+    }
 
     const totalOrders = filteredOrders.length;
     const totalLeads = filteredLeads.length;
-    const deliveryRate = totalOrders > 0 ? Math.round((deliveredCount / totalOrders) * 100) : 0;
+    const convertedLeads = filteredLeads.filter((l) => {
+      const c = String(l.confirmation || '').toLowerCase();
+      return c === 'valider' || c === 'commande validee' || c === 'confirmé' || c === 'confirme';
+    }).length;
+    const closedOrders = deliveredCount + returnedCount;
+    const deliveryRate = closedOrders > 0 ? Math.round((deliveredCount / closedOrders) * 100) : 0;
+    const returnRate = closedOrders > 0 ? Math.round((returnedCount / closedOrders) * 100) : 0;
+    const conversionRate = totalLeads > 0 ? Math.round((convertedLeads / totalLeads) * 100) : 0;
+
+    if (!isDateFiltered && serverKpis.totalOrders !== undefined) {
+      return {
+        ...serverKpis,
+        returnRate: serverKpis.returnRate ?? returnRate,
+        inProgressOrders: serverKpis.inProgressOrders ?? inProgressCount,
+        projectedRevenue: serverKpis.projectedRevenue ?? projectedRevenue,
+        convertedLeads: serverKpis.convertedLeads ?? convertedLeads,
+        conversionRate: serverKpis.conversionRate ?? conversionRate
+      };
+    }
 
     return {
       totalOrders,
       totalLeads,
+      convertedLeads,
+      conversionRate,
       deliveredOrders: deliveredCount,
       returnedOrders: returnedCount,
       canceledOrders: canceledCount,
       inProgressOrders: inProgressCount,
       totalRevenue: deliveredRevenue,
-      deliveryRate
+      projectedRevenue,
+      deliveryRate,
+      returnRate
     };
   }, [isDateFiltered, serverKpis, filteredOrders, filteredLeads]);
 
+  // Top 5 Products & Carrier comparison for active period
+  const { topProducts, carriers } = useMemo(() => {
+    const prodMap = {};
+    const carr = {
+      maberr: { name: 'Maberr', total: 0, delivered: 0, returned: 0 },
+      forcelog: { name: 'Forcelog', total: 0, delivered: 0, returned: 0 }
+    };
+
+    for (const o of filteredOrders) {
+      const st = normStatus(o);
+      const price = Number(o.prix || o.montantCOD) || 0;
+      const rawProd = String(o.produit || o.marchandise || 'Autre').split(/\s+[-–]\s+/)[0].trim() || 'Autre';
+      const pKey = rawProd.toLowerCase();
+      if (!prodMap[pKey]) {
+        prodMap[pKey] = { name: rawProd, total: 0, delivered: 0, returned: 0, ca: 0 };
+      }
+      prodMap[pKey].total++;
+      if (st === 'delivered') {
+        prodMap[pKey].delivered++;
+        prodMap[pKey].ca += price;
+      } else if (st === 'returned') {
+        prodMap[pKey].returned++;
+      }
+
+      const cKey = String(o.transporteur || 'maberr').toLowerCase().includes('forcelog') ? 'forcelog' : 'maberr';
+      carr[cKey].total++;
+      if (st === 'delivered') carr[cKey].delivered++;
+      else if (st === 'returned') carr[cKey].returned++;
+    }
+
+    const topProductsList = Object.values(prodMap)
+      .map((p) => {
+        const closed = p.delivered + p.returned;
+        return { ...p, rate: closed > 0 ? Math.round((p.delivered / closed) * 100) : 0 };
+      })
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 5);
+
+    const carrierList = Object.values(carr).map((c) => {
+      const closed = c.delivered + c.returned;
+      return {
+        ...c,
+        rate: closed > 0 ? Math.round((c.delivered / closed) * 100) : 0,
+        returnRate: closed > 0 ? Math.round((c.returned / closed) * 100) : 0
+      };
+    });
+
+    return { topProducts: topProductsList, carriers: carrierList };
+  }, [filteredOrders]);
+
+  const outOfStockCount = useMemo(
+    () => lowStock.filter((i) => Number(i.stockRestant ?? i.stockActuel ?? 0) <= 0).length,
+    [lowStock]
+  );
+  const lowOnlyCount = Math.max(0, lowStock.length - outOfStockCount);
+
   return (
-    <div className="space-y-6">
-      {/* Top Banner / Welcome */}
-      <div className="relative bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 rounded-2xl p-6 sm:p-8 text-white shadow-xl overflow-hidden animate-fade-in-up">
-        {/* Decorative background elements */}
-        <div className="absolute top-0 right-0 w-64 h-64 bg-rose-500/10 rounded-full blur-[80px] -translate-y-1/2 translate-x-1/4 pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-48 h-48 bg-amber-500/8 rounded-full blur-[60px] translate-y-1/3 -translate-x-1/4 pointer-events-none" />
+    <div className="space-y-5 pb-8">
+      {/* Compact Operations Bar */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex-1 min-w-0">
+          <DateFilterBar
+            dateFilter={dateFilter}
+            setDateFilter={setDateFilter}
+            exactDate={exactDate}
+            setExactDate={setExactDate}
+            customStart={customStart}
+            setCustomStart={setCustomStart}
+            customEnd={customEnd}
+            setCustomEnd={setCustomEnd}
+            activeCount={filteredOrders.length}
+            label="Période :"
+          />
+        </div>
 
-        <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-300 border border-rose-400/20 backdrop-blur-sm">
-                <Activity className="w-3 h-3" />
-                Système COD Maroc
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                En direct
-              </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black mt-2 tracking-tight">
-              Tableau de Bord & Performance
-            </h1>
-            <p className="text-sm text-slate-400 mt-1.5 max-w-xl">
-              Vue globale de vos leads, confirmations, expéditions Maberr et stocks en temps réel.
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            onClick={() => onNavigate('ai_advisor')}
+            className="btn-secondary"
+          >
+            <Bot className="w-3.5 h-3.5" />
+            <span>AI Advisor</span>
+          </button>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              onClick={onBulkSendMaberr}
-              disabled={sendingMaberr}
-              className="btn-primary text-xs disabled:opacity-50"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>{sendingMaberr ? 'Envoi...' : 'Envoyer → Maberr'}</span>
-            </button>
+          <button
+            onClick={onBulkSendMaberr}
+            disabled={sendingMaberr}
+            className="btn-primary disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>{sendingMaberr ? 'Envoi...' : 'Expédier'}</span>
+          </button>
 
-            <button
-              onClick={onSyncAll}
-              disabled={syncing}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/8 hover:bg-white/15 text-white font-semibold text-xs border border-white/10 transition-all cursor-pointer active-scale disabled:opacity-50 backdrop-blur-sm"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              <span>Actualiser</span>
-            </button>
-          </div>
+          <button
+            onClick={onSyncAll}
+            disabled={syncing}
+            className="btn-secondary disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            <span>Actualiser</span>
+          </button>
         </div>
       </div>
 
-      {/* Date Filter Bar */}
-      <DateFilterBar
-        dateFilter={dateFilter}
-        setDateFilter={setDateFilter}
-        exactDate={exactDate}
-        setExactDate={setExactDate}
-        customStart={customStart}
-        setCustomStart={setCustomStart}
-        customEnd={customEnd}
-        setCustomEnd={setCustomEnd}
-        activeCount={filteredOrders.length}
-        label="Filtrer les performances par date :"
-      />
-
-      {/* KPI Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-        {/* Total Orders */}
-        <div className="card-premium kpi-card blue relative p-5 animate-fade-in-up stagger-1">
+      {/* 4 Core KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="card-premium p-4">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Commandes</span>
-            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-              <PackageCheck className="w-5 h-5" />
-            </div>
+            <span className="text-xs font-medium text-slate-500">Commandes</span>
+            <PackageCheck className="w-4 h-4 text-slate-400" />
           </div>
-          <div className="mt-3 flex items-baseline justify-between">
-            <span className="kpi-number animate-counter-up">{kpis.totalOrders || 0}</span>
-            <span className="text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-              {kpis.inProgressOrders || 0} en transit
+          <div className="mt-2 flex items-baseline justify-between">
+            <span className="text-2xl font-bold text-slate-900 tabular-nums">{kpis.totalOrders || 0}</span>
+            <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+              {kpis.inProgressOrders || 0} en cours
             </span>
           </div>
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-            <span className="flex items-center gap-1.5 text-emerald-600 font-semibold">
-              <CheckCircle2 className="w-3.5 h-3.5" /> {kpis.deliveredOrders || 0} Livrées
+          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs tabular-nums">
+            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+              <CheckCircle2 className="w-3.5 h-3.5" /> {kpis.deliveredOrders || 0} livrées
             </span>
-            <span className="flex items-center gap-1.5 text-rose-600 font-semibold">
-              <RotateCcw className="w-3.5 h-3.5" /> {kpis.returnedOrders || 0} Retours
+            <span className="inline-flex items-center gap-1 text-rose-600 font-semibold">
+              <RotateCcw className="w-3.5 h-3.5" /> {kpis.returnedOrders || 0} retours
             </span>
           </div>
         </div>
 
-        {/* Delivery Rate */}
-        <div className="card-premium kpi-card green relative p-5 animate-fade-in-up stagger-2">
+        <div className="card-premium p-4">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Taux de Livraison</span>
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-              <TrendingUp className="w-5 h-5" />
-            </div>
+            <span className="text-xs font-medium text-slate-500">Taux de livraison</span>
+            <TrendingUp className="w-4 h-4 text-slate-400" />
           </div>
-          <div className="mt-3 flex items-baseline justify-between">
-            <span className="kpi-number animate-counter-up">{kpis.deliveryRate || 0}%</span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
-              <Target className="w-3 h-3" /> 85%
+          <div className="mt-2 flex items-baseline justify-between">
+            <span className="text-2xl font-bold text-slate-900 tabular-nums">{kpis.deliveryRate || 0}%</span>
+            <span className="text-[11px] font-medium text-rose-600 tabular-nums">
+              {kpis.returnRate || 0}% retour
             </span>
           </div>
-          <div className="mt-4 pt-3 border-t border-slate-100">
-            <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+          <div className="mt-3 pt-2.5 border-t border-slate-100">
+            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-emerald-500 to-emerald-400 rounded-full transition-all duration-1000 ease-out relative"
+                className="h-full bg-slate-900 rounded-full transition-all duration-500"
                 style={{ width: `${Math.min(kpis.deliveryRate || 0, 100)}%` }}
-              >
-                <div className="absolute inset-0 bg-white/20 animate-shimmer" />
-              </div>
+              />
             </div>
           </div>
         </div>
 
-        {/* Revenue */}
-        <div className="card-premium kpi-card amber relative p-5 animate-fade-in-up stagger-3">
+        <div className="card-premium p-4">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">CA Encaissé (Livré)</span>
-            <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
-              <DollarSign className="w-5 h-5" />
-            </div>
+            <span className="text-xs font-medium text-slate-500">CA encaissé (livré)</span>
+            <DollarSign className="w-4 h-4 text-slate-400" />
           </div>
-          <div className="mt-3 flex items-baseline gap-1.5">
-            <span className="kpi-number animate-counter-up">
+          <div className="mt-2 flex items-baseline gap-1">
+            <span className="text-2xl font-bold text-slate-900 tabular-nums">
               {(kpis.totalRevenue || 0).toLocaleString()}
             </span>
-            <span className="text-base font-bold text-slate-400">DH</span>
+            <span className="text-xs font-semibold text-slate-400">DH</span>
           </div>
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-            <span>CA Projeté:</span>
-            <span className="font-bold text-slate-800">{(kpis.projectedRevenue || 0).toLocaleString()} DH</span>
+          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs tabular-nums">
+            <span className="text-slate-500">CA projeté</span>
+            <span className="font-semibold text-slate-800">{(kpis.projectedRevenue || 0).toLocaleString()} DH</span>
           </div>
         </div>
 
-        {/* Leads & Conversion */}
-        <div className="card-premium kpi-card purple relative p-5 animate-fade-in-up stagger-4">
+        <div className="card-premium p-4">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Leads & Conversion</span>
-            <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
-              <Users className="w-5 h-5" />
-            </div>
+            <span className="text-xs font-medium text-slate-500">Leads & confirmation</span>
+            <Users className="w-4 h-4 text-slate-400" />
           </div>
-          <div className="mt-3 flex items-baseline justify-between">
-            <span className="kpi-number animate-counter-up">{kpis.conversionRate || 0}%</span>
-            <span className="text-[11px] font-medium text-slate-500">
+          <div className="mt-2 flex items-baseline justify-between">
+            <span className="text-2xl font-bold text-slate-900 tabular-nums">{kpis.conversionRate || 0}%</span>
+            <span className="text-[11px] font-medium text-slate-500 tabular-nums">
               {kpis.convertedLeads || 0} / {kpis.totalLeads || 0}
             </span>
           </div>
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-            <span className="text-slate-500">Taux confirmation</span>
-            <span className="font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full">{kpis.conversionRate || 0}%</span>
+          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
+            <span className="text-slate-500">Total leads</span>
+            <button
+              onClick={() => onNavigate('leads')}
+              className="font-semibold text-slate-900 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+            >
+              Ouvrir <ArrowUpRight className="w-3 h-3" />
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Low Stock Alert Section */}
+      {/* Grouped Stock Alert Strip (1 compact line instead of 15 cards) */}
       {lowStock.length > 0 && (
-        <div className="bg-amber-50/80 border border-amber-200/80 rounded-2xl p-5 shadow-xs animate-fade-in-up">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center animate-pulse">
-                <AlertTriangle className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-bold text-amber-900 text-sm">
-                  Alerte Stock Faible
-                </h3>
-                <p className="text-[11px] text-amber-700/70">
-                  {lowStock.length} produit{lowStock.length > 1 ? 's' : ''} en stock critique
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => onNavigate('inventory')}
-              className="text-xs font-bold text-amber-800 hover:text-amber-950 flex items-center gap-1 cursor-pointer hover:bg-amber-100 px-3 py-1.5 rounded-lg transition-colors"
-            >
-              Gérer <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
+        <div className="bg-white border border-slate-200/90 border-l-4 border-l-amber-500 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span className="text-xs font-bold text-slate-900">Stock à surveiller</span>
+            {outOfStockCount > 0 && (
+              <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold">
+                {outOfStockCount} rupture{outOfStockCount > 1 ? 's' : ''}
+              </span>
+            )}
+            {lowOnlyCount > 0 && (
+              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-semibold">
+                {lowOnlyCount} stock bas
+              </span>
+            )}
+            <span className="text-[11px] text-slate-500 truncate max-w-md">
+              {lowStock.slice(0, 3).map((i) => `${i.produit}${i.variante ? ` (${i.variante})` : ''}`).join(', ')}
+              {lowStock.length > 3 ? ` +${lowStock.length - 3}` : ''}
+            </span>
           </div>
-          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
-            {lowStock.map((item) => (
-              <div key={item.id} className="bg-white p-3 rounded-xl border border-amber-100 shadow-xs flex items-center justify-between hover:shadow-md transition-shadow">
-                <div>
-                  <p className="font-bold text-xs text-slate-900">{item.produit}</p>
-                  <p className="text-[11px] text-slate-500">{item.variante || 'Sans variante'}</p>
-                </div>
-                <div className="text-right">
-                  <span className={`inline-block px-2 py-0.5 rounded-md text-xs font-bold ${
-                    item.stockRestant <= 0 ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
-                  }`}>
-                    {item.stockRestant <= 0 ? 'Rupture' : `${item.stockRestant} restants`}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
+          <button
+            onClick={() => onNavigate('inventory')}
+            className="text-xs font-semibold text-slate-900 hover:underline inline-flex items-center gap-1 shrink-0 cursor-pointer"
+          >
+            Inventaire <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
-      {/* Two Column Layout: Agent Leaderboard & Activity Log */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Agent Leaderboard */}
-        <div className="card-premium p-5 animate-fade-in-up stagger-5">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
-                <Users className="w-4 h-4" />
-              </div>
-              <h3 className="font-black text-slate-900 tracking-tight">Performance des Agents</h3>
+      {/* Middle Grid: Top Produits & Transporteurs */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Top Products (2 cols) */}
+        <div className="card-premium p-4 lg:col-span-2">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-bold text-slate-900">Top Produits</h3>
+            <button
+              onClick={() => onNavigate('products')}
+              className="text-xs font-medium text-slate-500 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer"
+            >
+              Catalogue <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {topProducts.length === 0 ? (
+            <p className="text-xs text-slate-400 py-6 text-center">Aucune commande sur cette période</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-100 text-slate-400 font-semibold text-[11px]">
+                    <th className="text-left pb-2">Produit</th>
+                    <th className="text-right pb-2">Cmds</th>
+                    <th className="text-right pb-2">Livrées</th>
+                    <th className="text-right pb-2">Taux</th>
+                    <th className="text-right pb-2">CA Livré</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 tabular-nums">
+                  {topProducts.map((p) => (
+                    <tr key={p.name} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 font-semibold text-slate-900">{p.name}</td>
+                      <td className="py-2.5 text-right text-slate-600">{p.total}</td>
+                      <td className="py-2.5 text-right text-emerald-700 font-semibold">{p.delivered}</td>
+                      <td className="py-2.5 text-right">
+                        <span className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${
+                          p.rate >= 65 ? 'bg-emerald-50 text-emerald-700' : p.rate >= 45 ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'
+                        }`}>
+                          {p.rate}%
+                        </span>
+                      </td>
+                      <td className="py-2.5 text-right font-bold text-slate-900">{p.ca.toLocaleString()} DH</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
+          )}
+        </div>
+
+        {/* Carriers Comparison (1 col) */}
+        <div className="card-premium p-4 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-bold text-slate-900">Transporteurs</h3>
+              <Truck className="w-4 h-4 text-slate-400" />
+            </div>
+            <div className="space-y-3">
+              {carriers.map((c) => (
+                <div key={c.name} className="p-3 rounded-lg bg-slate-50/80 border border-slate-100 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-slate-900">{c.name}</span>
+                    <span className="font-bold text-slate-900 tabular-nums">{c.rate}% livré</span>
+                  </div>
+                  <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-slate-900 rounded-full"
+                      style={{ width: `${Math.min(c.rate, 100)}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+                    <span>{c.total} colis</span>
+                    <span className="text-emerald-700 font-medium">{c.delivered} livrées</span>
+                    <span className="text-rose-600 font-medium">{c.returned} retours</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <button
+            onClick={() => onNavigate('orders')}
+            className="mt-3 text-xs font-medium text-slate-500 hover:text-slate-900 inline-flex items-center gap-1 self-end cursor-pointer"
+          >
+            Voir expéditions <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Bottom Grid: Agents & Recent Activity */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="card-premium p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-bold text-slate-900">Performance Équipe</h3>
             <button
               onClick={() => onNavigate('team')}
-              className="text-xs font-semibold text-rose-600 hover:text-rose-800 flex items-center gap-1 cursor-pointer hover:bg-rose-50 px-2.5 py-1.5 rounded-lg transition-colors"
+              className="text-xs font-medium text-slate-500 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer"
             >
-              Voir tout <ArrowUpRight className="w-3.5 h-3.5" />
+              Détails <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
           <div className="divide-y divide-slate-100">
             {agents.length === 0 ? (
-              <div className="text-center py-8">
-                <Users className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                <p className="text-xs text-slate-400 font-medium">Aucun agent enregistré</p>
-              </div>
+              <p className="text-xs text-slate-400 text-center py-6">Aucun agent enregistré</p>
             ) : (
               agents.map((agent, i) => (
-                <div key={agent.name} className="py-3 flex items-center justify-between hover:bg-slate-50/50 -mx-2 px-2 rounded-lg transition-colors">
-                  <div className="flex items-center gap-3">
-                    <span className={`w-7 h-7 rounded-lg font-bold text-xs flex items-center justify-center ${
-                      i === 0 ? 'bg-amber-100 text-amber-700' :
-                      i === 1 ? 'bg-slate-100 text-slate-600' :
-                      i === 2 ? 'bg-amber-50 text-amber-600' :
-                      'bg-slate-50 text-slate-500'
-                    }`}>
-                      {i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}
+                <div key={agent.name} className="py-2.5 flex items-center justify-between">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-6 h-6 rounded-md bg-slate-100 text-slate-600 font-bold text-[11px] flex items-center justify-center shrink-0 tabular-nums">
+                      {i + 1}
                     </span>
-                    <div>
-                      <p className="font-bold text-sm text-slate-900">{agent.name}</p>
-                      <p className="text-[11px] text-slate-500">
-                        {agent.converted} convertis sur {agent.assigned} assignés
+                    <div className="min-w-0">
+                      <p className="font-semibold text-xs text-slate-900 truncate">{agent.name}</p>
+                      <p className="text-[11px] text-slate-500 tabular-nums">
+                        {agent.converted} / {agent.assigned} confirmés
                       </p>
                     </div>
                   </div>
-                  <div className="text-right">
-                    <span className="font-black text-sm text-emerald-600">
-                      {agent.rate}%
-                    </span>
-                    <p className="text-[11px] text-slate-500 font-medium">
-                      {(agent.revenue || 0).toLocaleString()} DH
-                    </p>
+                  <div className="text-right tabular-nums shrink-0">
+                    <span className="font-bold text-xs text-emerald-700">{agent.rate}%</span>
+                    <p className="text-[11px] text-slate-500">{(agent.revenue || 0).toLocaleString()} DH</p>
                   </div>
                 </div>
               ))
@@ -369,40 +484,31 @@ export function DashboardTab({
           </div>
         </div>
 
-        {/* Activity Feed */}
-        <div className="card-premium p-5 animate-fade-in-up stagger-6">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center">
-                <Activity className="w-4 h-4" />
-              </div>
-              <h3 className="font-black text-slate-900 tracking-tight">Journal des Activités</h3>
-            </div>
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              Temps réel
-            </span>
+        <div className="card-premium p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-bold text-slate-900">Activité récente</h3>
+            <Clock className="w-4 h-4 text-slate-400" />
           </div>
 
-          <div className="space-y-2.5">
+          <div className="divide-y divide-slate-100">
             {logs.length === 0 ? (
-              <div className="text-center py-8">
-                <Clock className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                <p className="text-xs text-slate-400 font-medium">Aucune activité récente</p>
-              </div>
+              <p className="text-xs text-slate-400 text-center py-6">Aucune activité récente</p>
             ) : (
               logs.slice(0, 6).map((log) => (
-                <div key={log.id} className="flex items-start gap-3 p-3 rounded-xl bg-slate-50/80 border border-slate-100 text-xs hover:bg-slate-100/60 transition-colors">
-                  <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
-                    log.type.includes('ERROR') ? 'bg-rose-500 shadow-sm shadow-rose-500/50' :
-                    log.type.includes('SENT') || log.type.includes('CONVERTED') ? 'bg-emerald-500 shadow-sm shadow-emerald-500/50' : 'bg-blue-500 shadow-sm shadow-blue-500/50'
-                  }`} />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-slate-800 font-medium leading-relaxed">{log.message}</p>
-                    <p className="text-[10px] text-slate-400 mt-1 font-mono">
-                      {new Date(log.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} — {log.type}
-                    </p>
+                <div key={log.id} className="py-2.5 flex items-start justify-between gap-3 text-xs">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <span className={`w-1.5 h-1.5 rounded-full mt-1.5 shrink-0 ${
+                      String(log.type || '').includes('ERROR')
+                        ? 'bg-rose-500'
+                        : String(log.type || '').includes('SENT') || String(log.type || '').includes('CONVERTED')
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-400'
+                    }`} />
+                    <p className="text-slate-700 truncate">{log.message}</p>
                   </div>
+                  <span className="text-[10px] text-slate-400 font-mono shrink-0 tabular-nums">
+                    {new Date(log.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
                 </div>
               ))
             )}

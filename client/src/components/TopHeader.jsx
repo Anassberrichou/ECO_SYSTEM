@@ -34,26 +34,24 @@ export function TopHeader({
 
   const isAdmin = currentUser?.role === 'admin';
 
-  // Tab titles mapping
   const tabMetadata = {
-    dashboard: { title: "Tableau de Bord", subtitle: "Vue d'ensemble de vos performances e-commerce COD" },
-    leads: { title: "Gestion des Leads", subtitle: "Confirmation téléphonique & relances WhatsApp" },
-    orders: { title: "Expéditions & Livraisons", subtitle: "Suivi en direct Maberr Express & Forcelog" },
-    bons: { title: "Gestion des Bons", subtitle: "Bons de livraison Maberr & Ramassage Forcelog" },
-    returns: { title: "Gestion des Retours", subtitle: "Suivi des retours, alertes > 3j et réception en stock" },
-    products: { title: "Catalogue Produits", subtitle: "Gestion des variantes, stock et prix de vente" },
-    crm: { title: "Relations Clients (CRM)", subtitle: "Historique d'achat, score fidélité et segmentation" },
-    inventory: { title: "Gestion des Stocks", subtitle: "Niveaux d'alerte et valorisation de l'inventaire" },
-    finance: { title: "Finances & Rentabilité", subtitle: "Chiffre d'affaires, frais de livraison et bénéfice net" },
-    media: { title: "Médiathèque & Ads", subtitle: "Gestion des créatifs publicitaires TikTok, Facebook & Reels" },
-    team: { title: "Gestion de l'Équipe", subtitle: "Suivi des performances et attribution des leads" },
-    settings: { title: "Paramètres Système", subtitle: "Connexions API Maberr, WhatsApp et boutique" }
+    dashboard: { title: isAdmin ? 'Tableau de Bord' : 'Espace Agent' },
+    ai_advisor: { title: 'AI Advisor' },
+    leads: { title: 'Leads' },
+    orders: { title: 'Commandes' },
+    bons: { title: 'Gestion des Bons' },
+    returns: { title: 'Retours' },
+    products: { title: 'Produits' },
+    crm: { title: 'Clients CRM' },
+    inventory: { title: 'Inventaire' },
+    finance: { title: 'Finances' },
+    meta_ads: { title: 'Meta Ads' },
+    media: { title: 'Médiathèque' },
+    team: { title: 'Équipe' },
+    settings: { title: 'Paramètres' }
   };
 
-  const currentMeta = tabMetadata[activeTab] || {
-    title: "Maberr COD Pro",
-    subtitle: "Plateforme professionnelle e-commerce"
-  };
+  const currentMeta = tabMetadata[activeTab] || { title: 'ECO_SYSTEM PRO' };
 
   // Quick notification items
   const lowStockCount = stats?.lowStockItems?.length || 0;
@@ -63,65 +61,51 @@ export function TopHeader({
   const totalAlerts = (stuckReturnsCount > 0 ? 1 : 0) + (unscannedCount > 0 ? 1 : 0) + (lowStockCount > 0 ? 1 : 0) + (unsentOrders > 0 ? 1 : 0);
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 py-3.5 mb-6 transition-all shadow-xs">
-      <div className="flex items-center justify-between gap-4">
-        {/* Page Title & Breadcrumb */}
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight truncate">
-              {currentMeta.title}
-            </h1>
-            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200/60">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              Live Sync
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 truncate hidden md:block mt-0.5">
-            {currentMeta.subtitle}
-          </p>
-        </div>
+    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 h-14 mb-5 flex items-center justify-between gap-4">
+      <div className="min-w-0 flex items-center gap-2.5">
+        <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+          {currentMeta.title}
+        </h1>
+      </div>
 
-        {/* Right Actions & Profile */}
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          {/* Quick sync button */}
+      {/* Right Actions & Profile */}
+      <div className="flex items-center gap-2 shrink-0">
+        {/* Quick sync button */}
+        <button
+          onClick={onSyncAll}
+          disabled={syncing}
+          title="Synchroniser les statuts de livraison"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin text-slate-900' : 'text-slate-500'}`} />
+          <span className="hidden lg:inline">{syncing ? 'Sync...' : 'Sync'}</span>
+        </button>
+
+        {/* New Order Quick CTA */}
+        <button
+          onClick={onOpenNewOrderModal}
+          title="Créer une nouvelle commande"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Nouvelle commande</span>
+        </button>
+
+        {/* Notifications Dropdown */}
+        <div className="relative">
           <button
-            onClick={onSyncAll}
-            disabled={syncing}
-            title="Synchroniser tous les statuts Maberr en direct"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+            onClick={() => {
+              setShowNotifications(!showNotifications);
+              setShowUserMenu(false);
+            }}
+            title="Alertes"
+            className="relative p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin text-rose-600' : 'text-slate-500'}`} />
-            <span className="hidden lg:inline">{syncing ? 'Syncing...' : 'Sync Livraison'}</span>
+            <Bell className="w-4 h-4" />
+            {totalAlerts > 0 && (
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-600" />
+            )}
           </button>
-
-          {/* New Order Quick CTA */}
-          <button
-            onClick={onOpenNewOrderModal}
-            title="Créer une nouvelle commande client"
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 text-white text-xs font-bold shadow-sm shadow-rose-600/30 transition-all cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Nouvelle Commande</span>
-          </button>
-
-          {/* Notifications Dropdown */}
-          <div className="relative">
-            <button
-              onClick={() => {
-                setShowNotifications(!showNotifications);
-                setShowUserMenu(false);
-              }}
-              title="Notifications système"
-              className="relative p-2 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-            >
-              <Bell className="w-4 h-4" />
-              {totalAlerts > 0 && (
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-600 animate-ping" />
-              )}
-              {totalAlerts > 0 && (
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-600" />
-              )}
-            </button>
 
             {showNotifications && (
               <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-xl border border-slate-200/90 p-4 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
@@ -218,25 +202,14 @@ export function TopHeader({
                 setShowUserMenu(!showUserMenu);
                 setShowNotifications(false);
               }}
-              className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer"
+              className="flex items-center gap-2 p-1 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
             >
-              <div
-                className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-xs text-white shadow-xs ${
-                  isAdmin
-                    ? 'bg-gradient-to-tr from-amber-500 to-amber-600'
-                    : 'bg-gradient-to-tr from-emerald-500 to-emerald-600'
-                }`}
-              >
-                {isAdmin ? <Crown className="w-4 h-4" /> : <Headphones className="w-4 h-4" />}
+              <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-xs">
+                {isAdmin ? <Crown className="w-3.5 h-3.5" /> : <Headphones className="w-3.5 h-3.5" />}
               </div>
-              <div className="text-left hidden md:block">
-                <p className="text-xs font-bold text-slate-900 leading-none">
-                  {currentUser?.nom || currentUser?.username || 'Utilisateur'}
-                </p>
-                <p className="text-[10px] text-slate-500 font-medium capitalize mt-0.5">
-                  {isAdmin ? 'Administrateur' : 'Agent de confirmation'}
-                </p>
-              </div>
+              <span className="text-xs font-semibold text-slate-800 hidden md:inline">
+                {currentUser?.nom || currentUser?.username || 'Utilisateur'}
+              </span>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden sm:block" />
             </button>
 
@@ -263,7 +236,6 @@ export function TopHeader({
             )}
           </div>
         </div>
-      </div>
     </header>
   );
 }

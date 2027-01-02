@@ -302,75 +302,66 @@ export function AiAdvisorTab({ onNavigate, onShowToast, onCountsChange }) {
   const counts = overview?.counts || { critical: 0, warning: 0, opportunity: 0, applied: 0, ignored: 0 };
 
   return (
-    <div className="space-y-6 pb-8">
-      {/* Hero Header */}
-      <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-5 sm:p-6 text-white shadow-xl border border-white/10">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="flex items-start gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500 to-rose-500 flex items-center justify-center shadow-lg shadow-indigo-500/30 shrink-0">
-              <Bot className="w-7 h-7 text-white" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl sm:text-2xl font-black tracking-tight">AI Advisor & Décisions</h1>
-                {overview?.geminiConfigured ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
-                    <Sparkles className="w-3 h-3" />
-                    {overview.geminiModel || 'Gemini'} Actif
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate?.('settings')}
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/30 hover:bg-amber-500/30 cursor-pointer"
-                  >
-                    <KeyRound className="w-3 h-3" />
-                    Mode Radar Local — Ajouter Clé Gemini
-                  </button>
-                )}
-              </div>
-              <p className="text-xs sm:text-sm text-slate-300 mt-1">
-                Analyse 24/7 des Commandes, Leads, Stock, Meta Ads, Retours & Équipe — avec décisions concrètes à prendre.
-              </p>
-              {overview?.snapshot && (
-                <div className="flex flex-wrap items-center gap-3 mt-3 text-[11px] font-semibold text-slate-300">
-                  <span>📦 {kpis.totalOrders || 0} Cmds ({kpis.deliveryRate || 0}% livré)</span>
-                  <span>•</span>
-                  <span>💰 CA: {kpis.caLivre || 0} DH</span>
-                  <span>•</span>
-                  <span>📣 Ads: {kpis.adsSpendMad || 0} DH</span>
-                  <span>•</span>
-                  <span className={kpis.profitNetEst >= 0 ? 'text-emerald-300 font-bold' : 'text-rose-300 font-bold'}>
-                    Profit Est.: {kpis.profitNetEst || 0} DH
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Health Score */}
-            <div className="flex items-center gap-3 bg-white/10 backdrop-blur-md px-4 py-2.5 rounded-2xl border border-white/15">
-              <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${scoreColor.split(' ').slice(0, 2).join(' ')} flex items-center justify-center font-black text-lg text-white shadow-md`}>
+    <div className="space-y-5 pb-8">
+      {/* Clean Unslop Executive Header */}
+      <div className="bg-white rounded-xl p-4 sm:p-5 border border-slate-200/90 shadow-xs space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 flex-wrap">
+            {/* Score Badge */}
+            <div className="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80">
+              <div className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold text-sm text-white tabular-nums ${
+                healthScore >= 80 ? 'bg-emerald-600' : healthScore >= 55 ? 'bg-amber-500' : 'bg-rose-600'
+              }`}>
                 {healthScore}
               </div>
               <div>
-                <p className="text-[10px] uppercase font-bold tracking-wider text-slate-300">Score Business</p>
-                <p className="text-xs font-black text-white">
-                  {healthScore >= 80 ? 'Excellente santé' : healthScore >= 55 ? 'Points à corriger' : 'Action urgente'}
+                <p className="text-[10px] uppercase font-semibold tracking-wider text-slate-500">Score</p>
+                <p className="text-xs font-bold text-slate-900">
+                  {healthScore >= 80 ? 'Sain' : healthScore >= 55 ? 'À ajuster' : 'Urgent'}
                 </p>
               </div>
             </div>
 
-            {/* Period selector */}
-            <div className="flex bg-white/10 rounded-xl p-1 border border-white/10">
+            {overview?.snapshot && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 tabular-nums">
+                <span><strong className="text-slate-900">{kpis.totalOrders || 0}</strong> cmds ({kpis.deliveryRate || 0}%)</span>
+                <span>CA <strong className="text-slate-900">{(kpis.caLivre || 0).toLocaleString()} DH</strong></span>
+                <span>Ads <strong className="text-slate-900">{(kpis.adsSpendMad || 0).toLocaleString()} DH</strong></span>
+                <span>
+                  Profit{' '}
+                  <strong className={kpis.profitNetEst >= 0 ? 'text-emerald-700' : 'text-rose-600'}>
+                    {(kpis.profitNetEst || 0).toLocaleString()} DH
+                  </strong>
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {overview?.geminiConfigured ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <Sparkles className="w-3 h-3" />
+                Gemini actif
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigate?.('settings')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+              >
+                <KeyRound className="w-3 h-3" />
+                Activer Gemini
+              </button>
+            )}
+
+            <div className="flex bg-slate-100 rounded-lg p-0.5">
               {[7, 15, 30, 90].map((d) => (
                 <button
                   key={d}
                   type="button"
                   onClick={() => setDays(d)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                    days === d ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-300 hover:text-white'
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                    days === d ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
                   {d}j
@@ -382,7 +373,7 @@ export function AiAdvisorTab({ onNavigate, onShowToast, onCountsChange }) {
               type="button"
               onClick={() => loadOverview(days)}
               disabled={loading}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold border border-white/15 cursor-pointer disabled:opacity-50"
+              className="btn-secondary disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Actualiser</span>
@@ -392,7 +383,7 @@ export function AiAdvisorTab({ onNavigate, onShowToast, onCountsChange }) {
               type="button"
               onClick={handleSendWhatsApp}
               disabled={sendingWa}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold shadow-lg shadow-emerald-500/25 cursor-pointer disabled:opacity-50"
+              className="btn-primary disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
               <span>{sendingWa ? 'Envoi...' : 'WhatsApp'}</span>
@@ -401,11 +392,11 @@ export function AiAdvisorTab({ onNavigate, onShowToast, onCountsChange }) {
         </div>
 
         {/* Sub-tab navigation */}
-        <div className="flex flex-wrap gap-2 mt-5 pt-4 border-t border-white/10">
+        <div className="flex flex-wrap gap-1.5 pt-3 border-t border-slate-100">
           {[
-            { id: 'decisions', label: 'Décisions à Prendre', icon: Target, badge: counts.critical + counts.warning + counts.opportunity },
-            { id: 'briefing', label: "Plan d'Action AI", icon: FileText },
-            { id: 'chat', label: 'Chat AI Business', icon: MessageSquare },
+            { id: 'decisions', label: 'Décisions', icon: Target, badge: counts.critical + counts.warning + counts.opportunity },
+            { id: 'briefing', label: "Plan AI", icon: FileText },
+            { id: 'chat', label: 'Chat AI', icon: MessageSquare },
           ].map((t) => {
             const Icon = t.icon;
             const active = subTab === t.id;
@@ -414,17 +405,17 @@ export function AiAdvisorTab({ onNavigate, onShowToast, onCountsChange }) {
                 key={t.id}
                 type="button"
                 onClick={() => setSubTab(t.id)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   active
-                    ? 'bg-white text-slate-900 shadow-md'
-                    : 'bg-white/10 text-slate-200 hover:bg-white/15'
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span>{t.label}</span>
                 {t.badge > 0 && (
-                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
-                    active ? 'bg-rose-500 text-white' : 'bg-white/20 text-white'
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${
+                    active ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
                   }`}>
                     {t.badge}
                   </span>
