@@ -5,6 +5,7 @@
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
+    "test": "node server/tests/runTests.js",
     "build": "npx prisma generate && npm --prefix client install && npm --prefix client run build",
     "dev:server": "node server/index.js",
     "dev:client": "npm --prefix client run dev",

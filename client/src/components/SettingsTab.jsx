@@ -36,7 +36,8 @@ import {
   disconnectWhatsApp,
   sendDailyWhatsAppReportNow,
   testMetaAdsConnection,
-  syncMetaAds
+  syncMetaAds,
+  getAuthToken
 } from '../api';
 import { HistoricalImportSection } from './HistoricalImportSection';
 import { VersionHistorySection } from './VersionHistorySection';
@@ -102,7 +103,10 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
   const handleLoadGroups = async () => {
     setLoadingGroups(true);
     try {
-      const res = await fetch('/api/whatsapp/groups');
+      const token = getAuthToken();
+      const res = await fetch('/api/whatsapp/groups', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
       const data = await res.json();
       if (data.success) {
         setAvailableGroups(data.data || []);
@@ -119,9 +123,13 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
     setSavingGroup(true);
     setGroupSaveResult(null);
     try {
+      const token = getAuthToken();
       const res = await fetch('/api/whatsapp/leads-group', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({ groupName: leadsGroupName.trim() })
       });
       const data = await res.json();
@@ -139,9 +147,13 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
     if (!testLeadMsg.trim()) return;
     setTestLeadResult(null);
     try {
+      const token = getAuthToken();
       const res = await fetch('/api/whatsapp/parse-lead-test', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({ text: testLeadMsg })
       });
       const data = await res.json();
@@ -242,9 +254,13 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
     setTestingForcelog(true);
     setForcelogTestResult(null);
     try {
+      const token = getAuthToken();
       const r = await fetch('/api/forcelog/test', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify(formData)
       });
       const res = await r.json();

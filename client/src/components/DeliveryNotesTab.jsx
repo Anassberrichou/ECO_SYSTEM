@@ -439,7 +439,7 @@ export function DeliveryNotesTab({ orders = [], onShowToast, onRefreshData }) {
                     <StatusBadge status={p.statut} label={p.statutLabel} />
                     {selectedNote.carrier === 'forcelog' && p.codeSuivi && (
                       <a
-                        href={`/api/forcelog/label/${encodeURIComponent(p.codeSuivi)}`}
+                        href={`/api/forcelog/label/${encodeURIComponent(p.codeSuivi)}?token=${encodeURIComponent(localStorage.getItem('maberr_token') || '')}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         title="Imprimer Étiquette Forcelog 100×100"

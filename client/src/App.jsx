@@ -1,20 +1,22 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { Sidebar } from './components/Sidebar';
-import { DashboardTab } from './components/DashboardTab';
-import { AgentDashboardTab } from './components/AgentDashboardTab';
-import { LeadsTab } from './components/LeadsTab';
-import { OrdersTab } from './components/OrdersTab';
-import { DeliveryNotesTab } from './components/DeliveryNotesTab';
-import { ReturnsTab } from './components/ReturnsTab';
-import { ProductsTab } from './components/ProductsTab';
-import { CrmTab } from './components/CrmTab';
-import { InventoryTab } from './components/InventoryTab';
-import { FinanceTab } from './components/FinanceTab';
-import { MetaAdsTab } from './components/MetaAdsTab';
-import { TeamTab } from './components/TeamTab';
-import { SettingsTab } from './components/SettingsTab';
-import { MediaTab } from './components/MediaTab';
 import { LoginPage } from './components/LoginPage';
+
+// Code-split heavy tabs so agents/mobile download only what they open
+const DashboardTab = lazy(() => import('./components/DashboardTab').then(m => ({ default: m.DashboardTab })));
+const AgentDashboardTab = lazy(() => import('./components/AgentDashboardTab').then(m => ({ default: m.AgentDashboardTab })));
+const LeadsTab = lazy(() => import('./components/LeadsTab').then(m => ({ default: m.LeadsTab })));
+const OrdersTab = lazy(() => import('./components/OrdersTab').then(m => ({ default: m.OrdersTab })));
+const DeliveryNotesTab = lazy(() => import('./components/DeliveryNotesTab').then(m => ({ default: m.DeliveryNotesTab })));
+const ReturnsTab = lazy(() => import('./components/ReturnsTab').then(m => ({ default: m.ReturnsTab })));
+const ProductsTab = lazy(() => import('./components/ProductsTab').then(m => ({ default: m.ProductsTab })));
+const CrmTab = lazy(() => import('./components/CrmTab').then(m => ({ default: m.CrmTab })));
+const InventoryTab = lazy(() => import('./components/InventoryTab').then(m => ({ default: m.InventoryTab })));
+const FinanceTab = lazy(() => import('./components/FinanceTab').then(m => ({ default: m.FinanceTab })));
+const MetaAdsTab = lazy(() => import('./components/MetaAdsTab').then(m => ({ default: m.MetaAdsTab })));
+const TeamTab = lazy(() => import('./components/TeamTab').then(m => ({ default: m.TeamTab })));
+const SettingsTab = lazy(() => import('./components/SettingsTab').then(m => ({ default: m.SettingsTab })));
+const MediaTab = lazy(() => import('./components/MediaTab').then(m => ({ default: m.MediaTab })));
 
 import { NewLeadModal } from './components/NewLeadModal';
 import { NewOrderModal } from './components/NewOrderModal';
@@ -244,10 +246,11 @@ export function App() {
 
   // Real-time SSE subscription + tab focus + gentle fallback poll
   useEffect(() => {
-    if (!currentUser) return;
+    const token = api.getAuthToken();
+    if (!currentUser || !token) return;
     let es = null;
     try {
-      es = new EventSource('/api/events');
+      es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
       es.onmessage = (evt) => {
         try {
           const msg = JSON.parse(evt.data);
@@ -818,6 +821,7 @@ export function App() {
         />
 
         <div className="px-4 sm:px-6 lg:px-8">
+        <Suspense fallback={<div className="py-16 text-center text-xs font-bold text-slate-400">Chargement...</div>}>
         {isAdmin && currentTab === 'dashboard' && (
           <DashboardTab
             stats={stats}
@@ -988,6 +992,7 @@ export function App() {
             onDataImported={loadAllData}
           />
         )}
+        </Suspense>
         </div>
       </main>
 

@@ -10,6 +10,10 @@ const whatsappService = require('./services/whatsappService');
 const webhookService = require('./services/webhookService');
 const googleSheetSyncService = require('./services/googleSheetSyncService');
 const sheetQueueWorker = require('./services/sheetQueueWorker');
+const { createAuthMiddleware } = require('./middleware/auth');
+const { registerMetaAdsRoutes } = require('./routes/metaAds');
+const { registerVersionRoutes } = require('./routes/versions');
+const { registerSmartRelanceRoutes } = require('./routes/smartRelance');
 const {
   MABERR_STATUS_LABELS,
   MABERR_STATUS_COLORS,
@@ -261,158 +265,33 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
-// ─── SIGNED TOKENS, RATE LIMIT & AUTHENTICATION MIDDLEWARES ──
-const TOKEN_SECRET = crypto
-  .createHash('sha256')
-  .update(process.env.AUTH_SECRET || process.env.DATABASE_URL || 'maberr_cod_pro_fallback_secret')
-  .digest();
-const revokedTokens = new Set();
-const loginAttempts = new Map(); // ip -> { count, resetAt }
+// ─── SIGNED TOKENS, RATE LIMIT & FAIL-CLOSED AUTH MIDDLEWARE ──
+const {
+  createSessionToken: createSession,
+  verifySessionToken,
+  revokeSessionToken,
+  extractToken,
+  apiAuthGate,
+  requireAuth,
+  requireAdmin,
+  getActorName,
+  getAllowedProductsForReq,
+  matchesAllowedProducts,
+  checkLoginRateLimit,
+  recordFailedLogin,
+  clearLoginAttempts
+} = createAuthMiddleware(db);
 
-function getPasswordFingerprint(userId) {
-  const raw = typeof db._getRawUserById === 'function' ? db._getRawUserById(userId) : null;
-  if (!raw || !raw.password) return '';
-  return crypto.createHash('sha256').update(String(raw.password)).digest('hex').slice(0, 16);
-}
-
-function createSession(user) {
-  const payload = {
-    userId: user.id,
-    username: user.username,
-    role: user.role,
-    nom: user.nom,
-    pv: getPasswordFingerprint(user.id),
-    exp: Date.now() + 7 * 24 * 60 * 60 * 1000 // 7 days
-  };
-  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url');
-  return `mbt_${body}.${sig}`;
-}
-
-function verifySessionToken(token) {
-  if (!token || !token.startsWith('mbt_') || revokedTokens.has(token)) return null;
-  const parts = token.slice(4).split('.');
-  if (parts.length !== 2) return null;
-  const [body, sig] = parts;
-  const expectedSig = crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url');
-  const a = Buffer.from(sig, 'utf8');
-  const b = Buffer.from(expectedSig, 'utf8');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-
-  try {
-    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-    if (!payload.userId || !payload.exp || Date.now() > payload.exp) return null;
-
-    // Live DB check: reject deleted, deactivated, or password-changed accounts immediately
-    const liveUser = db.getUserById(payload.userId);
-    if (!liveUser || liveUser.statut === 'Inactif') return null;
-    if (payload.pv && getPasswordFingerprint(payload.userId) !== payload.pv) return null;
-
-    return {
-      id: liveUser.id,
-      userId: liveUser.id,
-      username: liveUser.username,
-      role: liveUser.role,
-      nom: liveUser.nom,
-      telephone: liveUser.telephone || '',
-      allowedProducts: Array.isArray(liveUser.allowedProducts) ? liveUser.allowedProducts : []
-    };
-  } catch {
-    return null;
-  }
-}
-
-function optionalAuth(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  const session = verifySessionToken(token);
-  if (session) req.user = session;
-  next();
-}
-
-function getActorName(req) {
-  try {
-    if (req?.user) return req.user.nom || req.user.username || 'admin';
-    const authHeader = req?.headers?.['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
-    if (token) {
-      const s = verifySessionToken(token);
-      if (s) return s.nom || s.username || 'admin';
-    }
-  } catch {}
-  return 'admin';
-}
-
-function getAllowedProductsForReq(req) {
-  try {
-    const authHeader = req?.headers?.['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
-    if (!token) return null;
-    const session = verifySessionToken(token);
-    if (!session || session.role === 'admin') return null;
-    const uid = session.userId || session.id;
-    const perms = db.getSettings()?.agentAllowedProducts || {};
-    const list = Array.isArray(session.allowedProducts) && session.allowedProducts.length > 0
-      ? session.allowedProducts
-      : perms[uid];
-    if (!Array.isArray(list) || list.length === 0) return null;
-    return list.map(p => String(p || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()).filter(Boolean);
-  } catch {
-    return null;
-  }
-}
-
-function matchesAllowedProducts(productName, allowedLower) {
-  if (!allowedLower || allowedLower.length === 0) return true;
-  const normP = String(productName || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-  if (!normP) return false;
-  return allowedLower.some(a => normP === a || normP.includes(a) || a.includes(normP));
-}
-
-function requireAuth(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  if (!token) {
-    return res.status(401).json({ success: false, message: 'Authentification requise.' });
-  }
-  const session = verifySessionToken(token);
-  if (!session) {
-    return res.status(401).json({ success: false, message: 'Session expirée ou compte désactivé. Veuillez vous reconnecter.' });
-  }
-  req.user = session;
-  next();
-}
-
-function requireAdmin(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  if (!token) {
-    return res.status(401).json({ success: false, message: 'Authentification requise.' });
-  }
-  const session = verifySessionToken(token);
-  if (!session) {
-    return res.status(401).json({ success: false, message: 'Session expirée.' });
-  }
-  if (session.role !== 'admin') {
-    return res.status(403).json({ success: false, message: 'Accès interdit: Réservé à l\'administrateur.' });
-  }
-  req.user = session;
-  next();
-}
-
-app.use(optionalAuth);
+// Fail-closed global API guard (all /api/* require valid Bearer or ?token= except login/logout/webhooks)
+app.use('/api', apiAuthGate);
 
 // ─── AUTHENTICATION ROUTES ──────────────────────────────────
 app.post('/api/auth/login', (req, res) => {
   try {
     const ip = req.ip || req.headers['x-forwarded-for'] || 'local';
-    const now = Date.now();
-    const entry = loginAttempts.get(ip);
-    if (entry && entry.resetAt > now && entry.count >= 10) {
-      return res.status(429).json({
-        success: false,
-        message: 'Trop de tentatives échouées. Réessayez dans 15 minutes.'
-      });
+    const rl = checkLoginRateLimit(ip);
+    if (!rl.allowed) {
+      return res.status(429).json({ success: false, message: rl.message });
     }
 
     const { username, password } = req.body;
@@ -421,11 +300,10 @@ app.post('/api/auth/login', (req, res) => {
     }
     const user = db.authenticate(username, password);
     if (!user) {
-      const nextCount = entry && entry.resetAt > now ? entry.count + 1 : 1;
-      loginAttempts.set(ip, { count: nextCount, resetAt: now + 15 * 60 * 1000 });
+      recordFailedLogin(ip);
       return res.status(401).json({ success: false, message: 'Identifiant ou mot de passe incorrect (ou compte désactivé).' });
     }
-    loginAttempts.delete(ip);
+    clearLoginAttempts(ip);
     const token = createSession(user);
     db.logAction("AUTH_LOGIN", `Connexion réussie: ${user.username} (${user.role === 'admin' ? '👑 Admin' : '🎧 Agent'})`);
     res.json({ success: true, token, user });
@@ -443,9 +321,8 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 });
 
 app.post('/api/auth/logout', (req, res) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  if (token) revokedTokens.add(token);
+  const token = extractToken(req);
+  if (token) revokeSessionToken(token);
   res.json({ success: true, message: 'Déconnecté avec succès.' });
 });
 
@@ -677,7 +554,7 @@ app.put('/api/leads/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/leads/:id', (req, res) => {
+app.delete('/api/leads/:id', requireAdmin, (req, res) => {
   const oldLead = db.getLeadById(req.params.id);
   const success = db.deleteLead(req.params.id);
   if (success && oldLead) {
@@ -861,7 +738,7 @@ app.put('/api/orders/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/orders/:id', (req, res) => {
+app.delete('/api/orders/:id', requireAdmin, (req, res) => {
   const oldOrder = db.getOrderById(req.params.id);
   const success = db.deleteOrder(req.params.id);
   if (success && oldOrder) {
@@ -1723,7 +1600,7 @@ app.post('/api/reports/send-daily-whatsapp', requireAdmin, async (req, res) => {
 });
 
 // Test Forcelog API connection
-app.post('/api/forcelog/test', async (req, res) => {
+app.post('/api/forcelog/test', requireAdmin, async (req, res) => {
   try {
     const settings = { ...db.getSettings(), ...(req.body || {}) };
     const result = await forcelogService.testConnection(settings);
@@ -1850,7 +1727,7 @@ app.get('/api/media', (req, res) => {
   res.json({ success: true, data: result.items, productAlbums: result.productAlbums, stats: result.stats });
 });
 
-app.post('/api/media', (req, res) => {
+app.post('/api/media', requireAdmin, (req, res) => {
   try {
     const item = db.addMedia(req.body);
     res.status(201).json({ success: true, data: item });
@@ -1860,36 +1737,51 @@ app.post('/api/media', (req, res) => {
   }
 });
 
-app.put('/api/media/:id', (req, res) => {
+app.put('/api/media/:id', requireAdmin, (req, res) => {
   const item = db.updateMedia(req.params.id, req.body);
   if (!item) return res.status(404).json({ success: false, message: "Asset introuvable" });
   res.json({ success: true, data: item });
 });
 
-app.delete('/api/media/:id', (req, res) => {
+app.delete('/api/media/:id', requireAdmin, (req, res) => {
   const permanent = req.query.permanent === 'true';
   const success = db.deleteMedia(req.params.id, permanent);
   res.json({ success });
 });
 
-app.post('/api/media/:id/restore', (req, res) => {
+app.post('/api/media/:id/restore', requireAdmin, (req, res) => {
   const item = db.restoreMedia(req.params.id);
   if (!item) return res.status(404).json({ success: false, message: "Asset introuvable" });
   res.json({ success: true, data: item });
 });
 
-// ─── SETTINGS & INTEGRATIONS ────────────────────────────────
-app.get('/api/settings', (req, res) => {
-  const settings = db.getSettings();
-  res.json({ success: true, data: settings });
+// ─── SETTINGS & INTEGRATIONS (SANITIZED BY ROLE) ────────────
+app.get('/api/settings', requireAuth, (req, res) => {
+  const settings = db.getSettings() || {};
+  if (req.user?.role !== 'admin') {
+    return res.json({
+      success: true,
+      data: {
+        defaultTransporteur: settings.defaultTransporteur || 'maberr',
+        productCodePrefixes: settings.productCodePrefixes || {},
+        fraisLivraisonLivre: settings.fraisLivraisonLivre || 38,
+        fraisLivraisonRetour: settings.fraisLivraisonRetour || 15,
+        coutEmballage: settings.coutEmballage || 5
+      }
+    });
+  }
+  // Never expose raw encrypted agent code vault in generic settings response
+  const { agentCodeVault, ...safeAdminSettings } = settings;
+  res.json({ success: true, data: safeAdminSettings });
 });
 
-app.put('/api/settings', (req, res) => {
+app.put('/api/settings', requireAdmin, (req, res) => {
   const updated = db.updateSettings(req.body);
-  res.json({ success: true, data: updated });
+  const { agentCodeVault, ...safeAdminSettings } = updated || {};
+  res.json({ success: true, data: safeAdminSettings });
 });
 
-app.post('/api/settings/test-maberr', async (req, res) => {
+app.post('/api/settings/test-maberr', requireAdmin, async (req, res) => {
   const settings = { ...db.getSettings(), ...req.body };
   const result = await maberrService.testConnection(settings);
   res.json(result);
@@ -1900,12 +1792,12 @@ app.get('/api/whatsapp/status', (req, res) => {
   res.json({ success: true, ...whatsappService.local.getStatus() });
 });
 
-app.post('/api/whatsapp/connect', async (req, res) => {
+app.post('/api/whatsapp/connect', requireAdmin, async (req, res) => {
   whatsappService.local.connect().catch(e => console.error('Connect error:', e));
   res.json({ success: true, message: "Connexion initiée...", ...whatsappService.local.getStatus() });
 });
 
-app.post('/api/whatsapp/disconnect', async (req, res) => {
+app.post('/api/whatsapp/disconnect', requireAdmin, async (req, res) => {
   const result = await whatsappService.local.disconnect();
   res.json(result);
 });
@@ -1916,7 +1808,7 @@ app.post('/api/whatsapp/send', async (req, res) => {
   res.json(result);
 });
 
-app.post('/api/settings/test-whatsapp', async (req, res) => {
+app.post('/api/settings/test-whatsapp', requireAdmin, async (req, res) => {
   const { phone, message } = req.body;
   const settings = { ...db.getSettings(), ...req.body };
 
@@ -1930,7 +1822,7 @@ app.post('/api/settings/test-whatsapp', async (req, res) => {
   res.json(result);
 });
 
-app.post('/api/settings/test-google-sheet', async (req, res) => {
+app.post('/api/settings/test-google-sheet', requireAdmin, async (req, res) => {
   const webhookUrl = (req.body && req.body.url) || db.getSettings().googleSheetWebhookUrl;
   if (!webhookUrl) {
     return res.json({ success: false, message: "URL Google Sheet Webhook non renseignée." });
@@ -1951,7 +1843,7 @@ app.post('/api/settings/test-google-sheet', async (req, res) => {
 // ─── LEADS GROUP ROUTES ──────────────────────────────────────────────────────
 
 // Get all WhatsApp groups (for dropdown in UI)
-app.get('/api/whatsapp/groups', async (req, res) => {
+app.get('/api/whatsapp/groups', requireAdmin, async (req, res) => {
   try {
     const groups = await whatsappService.local.getGroups();
     res.json({ success: true, data: groups });
@@ -1961,7 +1853,7 @@ app.get('/api/whatsapp/groups', async (req, res) => {
 });
 
 // Set leads group by name → find JID + save to settings
-app.post('/api/whatsapp/leads-group', async (req, res) => {
+app.post('/api/whatsapp/leads-group', requireAdmin, async (req, res) => {
   const { groupName } = req.body;
   if (!groupName) return res.json({ success: false, message: 'Nom du groupe manquant.' });
   
@@ -1988,7 +1880,7 @@ app.post('/api/whatsapp/leads-group', async (req, res) => {
 });
 
 // Test: parse a sample message
-app.post('/api/whatsapp/parse-lead-test', (req, res) => {
+app.post('/api/whatsapp/parse-lead-test', requireAdmin, (req, res) => {
   const { text } = req.body;
   if (!text) return res.json({ success: false, message: 'Texte manquant.' });
   const inventory = db.data.inventory || [];
@@ -2002,7 +1894,7 @@ app.post('/api/whatsapp/parse-lead-test', (req, res) => {
 });
 
 // ─── LOGS ROUTE ─────────────────────────────────────────────
-app.get('/api/logs', (req, res) => {
+app.get('/api/logs', requireAdmin, (req, res) => {
   const logs = db.getLogs();
   res.json({ success: true, data: logs });
 });
@@ -2010,7 +1902,7 @@ app.get('/api/logs', (req, res) => {
 // ─── DATA IMPORT ROUTES (Google Sheet & JSON) ───────────────
 const importerService = require('./services/importer');
 
-app.post('/api/import/google-sheet-url', async (req, res) => {
+app.post('/api/import/google-sheet-url', requireAdmin, async (req, res) => {
   try {
     const { sheetUrl } = req.body;
     if (!sheetUrl) return res.status(400).json({ success: false, message: "URL Google Sheet manquante." });
@@ -2021,7 +1913,7 @@ app.post('/api/import/google-sheet-url', async (req, res) => {
   }
 });
 
-app.post('/api/import/historical-orders', async (req, res) => {
+app.post('/api/import/historical-orders', requireAdmin, async (req, res) => {
   try {
     const { sheetUrl, csvText } = req.body || {};
     const result = await importerService.importHistoricalOrders({ sheetUrl, csvText });
@@ -2031,7 +1923,7 @@ app.post('/api/import/historical-orders', async (req, res) => {
   }
 });
 
-app.post('/api/import/json', (req, res) => {
+app.post('/api/import/json', requireAdmin, (req, res) => {
   try {
     const result = importerService.importFromJSON(req.body);
     res.json(result);
@@ -2040,7 +1932,7 @@ app.post('/api/import/json', (req, res) => {
   }
 });
 
-app.get('/api/import/apps-script-code', (req, res) => {
+app.get('/api/import/apps-script-code', requireAdmin, (req, res) => {
   const protocol = req.protocol;
   const host = req.get('host');
   const serverUrl = `${protocol}://${host}`;
@@ -2074,12 +1966,12 @@ app.get('/api/clients/trust-score/:phone', (req, res) => {
 });
 
 // ─── 💰 EXPENSES & ADVANCED FINANCIAL API ────────────────────
-app.get('/api/expenses', (req, res) => {
+app.get('/api/expenses', requireAdmin, (req, res) => {
   const expenses = db.getExpenses();
   res.json({ success: true, data: expenses });
 });
 
-app.post('/api/expenses', (req, res) => {
+app.post('/api/expenses', requireAdmin, (req, res) => {
   try {
     const expense = db.addExpense(req.body);
     res.status(201).json({ success: true, data: expense });
@@ -2088,7 +1980,7 @@ app.post('/api/expenses', (req, res) => {
   }
 });
 
-app.delete('/api/expenses/:id', (req, res) => {
+app.delete('/api/expenses/:id', requireAdmin, (req, res) => {
   const oldExp = (db.getExpenses ? db.getExpenses() : []).find(e => e.id === req.params.id);
   const success = db.deleteExpense(req.params.id);
   if (success && oldExp) {
@@ -2105,7 +1997,7 @@ app.delete('/api/expenses/:id', (req, res) => {
   res.json({ success });
 });
 
-app.post('/api/expenses/import-viper', (req, res) => {
+app.post('/api/expenses/import-viper', requireAdmin, (req, res) => {
   try {
     const transactions = req.body.transactions || [];
     const updated = db.importViperTransactions(transactions);
@@ -2115,7 +2007,7 @@ app.post('/api/expenses/import-viper', (req, res) => {
   }
 });
 
-app.get('/api/finance/advanced', (req, res) => {
+app.get('/api/finance/advanced', requireAdmin, (req, res) => {
   try {
     const data = db.getFinancialOverview();
     res.json({ success: true, data });
@@ -2366,11 +2258,11 @@ app.post('/api/webhooks/forcelog', async (req, res) => {
   }
 });
 
-app.get('/api/webhooks/logs', (req, res) => {
+app.get('/api/webhooks/logs', requireAdmin, (req, res) => {
   res.json({ success: true, data: webhookService.getWebhookLogs() });
 });
 
-app.post('/api/webhooks/test', async (req, res) => {
+app.post('/api/webhooks/test', requireAdmin, async (req, res) => {
   try {
     const { platform } = req.body;
     const settings = db.getSettings();
@@ -2423,706 +2315,15 @@ app.post('/api/webhooks/test', async (req, res) => {
   }
 });
 
-// ─── ♻️ SMART RELANCE (REASSIGN AGENCY PARCEL TO NEW LEAD) ───
-app.post('/api/smart-relance/execute', async (req, res) => {
-  try {
-    const { leadId, orderId, nom, telephone, adresse, ville, prix, commentaire } = req.body || {};
-    if (!leadId || !orderId) {
-      return res.status(400).json({ success: false, message: 'leadId et orderId sont requis.' });
-    }
-
-    const lead = db.getLeads().find(l => l.id === leadId);
-    const order = db.getOrders().find(o => o.id === orderId);
-    if (!lead) return res.status(404).json({ success: false, message: 'Lead introuvable.' });
-    if (!order) return res.status(404).json({ success: false, message: 'Colis introuvable.' });
-
-    const settings = db.getSettings();
-    const carrier = (order.transporteur || 'maberr').toLowerCase();
-    const newClient = {
-      nom: nom || lead.nom || order.destinataire,
-      telephone: telephone || lead.telephone || order.telephone,
-      adresse: adresse || lead.adresse || order.adresse,
-      ville: ville || lead.ville || order.ville,
-      prix: prix !== undefined ? Number(prix) : (Number(lead.prix) || Number(order.prix) || 0),
-      commentaire: commentaire || lead.commentaire || `Smart Relance depuis Lead ${lead.nom}`
-    };
-
-    // Attempt live carrier API relaunch (Forcelog / Maberr)
-    let carrierRes = { success: false, carrierAccepted: false, message: '' };
-    if (order.codeSuivi) {
-      if (carrier === 'forcelog') {
-        carrierRes = await forcelogService.relaunchParcel(order.codeSuivi, newClient, settings);
-      } else {
-        carrierRes = await maberrService.relaunchParcel(order.codeSuivi, newClient, settings);
-      }
-    }
-
-    // Update the existing order in-place (NO new stock deduction because parcel is already out!)
-    const prevClientInfo = `${order.destinataire || ''} (${order.telephone || ''})`;
-    const history = Array.isArray(order.trackingHistory) ? [...order.trackingHistory] : [];
-    history.push({
-      status: 'RELENCE_NEW_CLIENT',
-      label: `♻️ Smart Relance → ${newClient.nom} (${newClient.telephone})`,
-      previousClient: prevClientInfo,
-      carrierAccepted: Boolean(carrierRes.carrierAccepted),
-      carrierMessage: carrierRes.message || '',
-      date: new Date().toISOString(),
-      source: 'smart_relance'
-    });
-
-    const updatedOrder = db.updateOrder(order.id, {
-      destinataire: newClient.nom,
-      telephone: newClient.telephone,
-      adresse: newClient.adresse,
-      ville: newClient.ville,
-      prix: newClient.prix,
-      montantCOD: newClient.prix,
-      commentaire: `${newClient.commentaire} [♻️ Relancé depuis ${prevClientInfo}]`,
-      statut: 'RELENCE_NEW_CLIENT',
-      statutLabel: '🔁 Relancé nouveau client',
-      lastSync: new Date().toISOString(),
-      trackingHistory: history
-    });
-
-    // Mark lead as validated & linked to this existing order (zero duplicate order, zero double stock deduction)
-    const updatedLead = db.updateLead(lead.id, {
-      confirmation: 'Valider',
-      convertedOrderId: order.id,
-      commentaire: `${lead.commentaire ? lead.commentaire + ' | ' : ''}♻️ Smart Relance sur colis ${order.codeSuivi}`
-    });
-
-    db.logAction(
-      'SMART_RELANCE',
-      `♻️ Smart Relance (${carrier.toUpperCase()}): Colis ${order.codeSuivi} réaffecté de ${prevClientInfo} → ${newClient.nom} (${newClient.telephone}, ${newClient.ville}). API: ${carrierRes.carrierAccepted ? 'OK' : 'Manuel'}`
-    );
-
-    res.json({
-      success: true,
-      carrier,
-      carrierAccepted: Boolean(carrierRes.carrierAccepted),
-      carrierMessage: carrierRes.message || '',
-      order: updatedOrder,
-      lead: updatedLead,
-      message: carrierRes.carrierAccepted
-        ? `♻️ Smart Relance réussie sur ${carrier === 'forcelog' ? 'Forcelog' : 'Maberr'} ! Colis ${order.codeSuivi} réaffecté à ${newClient.nom} (0 stock redéduit).`
-        : `♻️ Colis ${order.codeSuivi} réaffecté à ${newClient.nom} dans le système (0 stock redéduit). Pensez à confirmer le changement de destinataire dans ${carrier === 'forcelog' ? 'Forcelog' : 'Maberr'} (${carrierRes.message || 'API manuelle'}).`
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
+// ─── MODULAR ROUTES (Smart Relance, Meta Ads API, Version History & Full Backup) ───
+registerSmartRelanceRoutes(app, { db, forcelogService, maberrService, requireAuth });
+const { syncMetaAdsToDb, checkMetaTokenAndNotify } = registerMetaAdsRoutes(app, {
+  db,
+  metaAdsService,
+  whatsappService,
+  requireAdmin
 });
-
-// ─── 📣 META ADS MARKETING API ────────────────────────────────
-// Helper: split a PAID Meta billing charge across products based on campaign spend in that billing period
-function splitPaidPaymentByProduct(pay, prevPayDate, dailyRows = []) {
-  const accountRows = dailyRows.filter(r => !pay.accountId || r.accountId === pay.accountId);
-  const payDate = String(pay.date || '');
-
-  // 1. Primary window: spend between prevPayDate and payDate (inclusive)
-  let windowRows = accountRows.filter(r => {
-    const d = String(r.date || '');
-    if (!d) return false;
-    if (prevPayDate) return d >= prevPayDate && d <= payDate;
-    // First payment in range: look back up to 14 days
-    const start14 = new Date(new Date(`${payDate}T00:00:00Z`).getTime() - 14 * 86400000).toISOString().split('T')[0];
-    return d >= start14 && d <= payDate;
-  });
-
-  // 2. Fallback: look back 7 days if exact window had 0 spend
-  if (windowRows.length === 0 && payDate) {
-    const start7 = new Date(new Date(`${payDate}T00:00:00Z`).getTime() - 7 * 86400000).toISOString().split('T')[0];
-    windowRows = accountRows.filter(r => String(r.date || '') >= start7 && String(r.date || '') <= payDate);
-  }
-
-  // 3. Fallback: use all account spend in range
-  if (windowRows.length === 0) windowRows = accountRows;
-
-  const byProd = {};
-  let totalWindowSpend = 0;
-  for (const r of windowRows) {
-    const sp = Number(r.spendMad) || 0;
-    if (sp <= 0) continue;
-    const prod = (r.produit && r.produit !== 'Non assigné') ? r.produit : 'Non assigné';
-    byProd[prod] = (byProd[prod] || 0) + sp;
-    totalWindowSpend += sp;
-  }
-
-  const entries = Object.entries(byProd).sort((a, b) => b[1] - a[1]);
-  if (entries.length === 0 || totalWindowSpend <= 0) {
-    return [{ produit: 'Général', sharePct: 100, amountMad: pay.amountMad }];
-  }
-
-  // Allocate exact pay.amountMad proportionally (fix rounding on largest share)
-  const splits = [];
-  let allocated = 0;
-  for (let i = 0; i < entries.length; i++) {
-    const [produit, sp] = entries[i];
-    const ratio = sp / totalWindowSpend;
-    const sharePct = Math.round(ratio * 100);
-    const amountMad = Math.round(pay.amountMad * ratio * 100) / 100;
-    allocated = Math.round((allocated + amountMad) * 100) / 100;
-    splits.push({ produit, sharePct, amountMad });
-  }
-  const diff = Math.round((pay.amountMad - allocated) * 100) / 100;
-  if (Math.abs(diff) > 0 && splits.length > 0) {
-    splits[0].amountMad = Math.round((splits[0].amountMad + diff) * 100) / 100;
-  }
-  return splits.filter(s => s.amountMad > 0);
-}
-
-async function syncMetaAdsToDb(options = {}) {
-  const settings = { ...db.getSettings(), ...(options.settingsOverride || {}) };
-  const inventory = db.data.inventory || [];
-  const products = typeof db.getProducts === 'function' ? db.getProducts() : (db.data.products || []);
-  const orders = db.getOrders ? db.getOrders() : [];
-
-  const productNames = [
-    ...inventory.map(i => i.produit),
-    ...products.map(p => p.nom),
-    ...orders.map(o => o.marchandise)
-  ].filter(Boolean);
-
-  const result = await metaAdsService.fetchMetaAdsData(settings, {
-    days: options.days || 30,
-    since: options.since,
-    until: options.until
-  }, productNames);
-
-  if (!result.success) return result;
-
-  // Merge new dailyRows & paidPayments with older cached rows outside this sync window
-  const prevDaily = Array.isArray(settings.metaAdsData?.dailyRows) ? settings.metaAdsData.dailyRows : [];
-  const mergedMap = new Map();
-  for (const oldRow of prevDaily) mergedMap.set(oldRow.id, oldRow);
-  for (const newRow of result.dailyRows) mergedMap.set(newRow.id, newRow);
-  const mergedDaily = Array.from(mergedMap.values()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
-
-  const prevPays = Array.isArray(settings.metaAdsData?.paidPayments) ? settings.metaAdsData.paidPayments : [];
-  const payMap = new Map();
-  for (const p of prevPays) payMap.set(p.id, p);
-  for (const p of result.paidPayments || []) payMap.set(p.id, p);
-  const mergedPayments = Array.from(payMap.values()).sort((a, b) => String(b.eventTime || b.date).localeCompare(String(a.eventTime || a.date)));
-
-  // Remove old meta_* expense rows so re-splitting per product never leaves duplicates
-  for (const existing of [...db.getExpenses()]) {
-    if (String(existing.id || '').startsWith('meta_')) {
-      db.deleteExpense(existing.id);
-    }
-  }
-
-  // Sort chronological ascending to compute each billing window accurately
-  const chronoPayments = [...mergedPayments].sort((a, b) => String(a.eventTime || a.date).localeCompare(String(b.eventTime || b.date)));
-  const lastPayDateByAcc = {};
-  let upsertedCount = 0;
-
-  for (const pay of chronoPayments) {
-    if (pay.status !== 'PAID' || pay.amountMad <= 0) continue;
-    const prevDate = lastPayDateByAcc[pay.accountId] || null;
-    lastPayDateByAcc[pay.accountId] = pay.date;
-
-    const splits = splitPaidPaymentByProduct(pay, prevDate, mergedDaily);
-    pay.productSplits = splits;
-
-    for (const sp of splits) {
-      const safeProdKey = String(sp.produit || 'GEN').replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 20) || 'GEN';
-      const expId = `${pay.id}_${safeProdKey}`;
-      const descParts = [`Meta PAID • ${sp.produit}`];
-      if (splits.length > 1) descParts.push(`${sp.sharePct}% de ${pay.amountNative} ${pay.currency}`);
-      else if (pay.currency !== 'MAD') descParts.push(`${pay.amountNative} ${pay.currency}`);
-      if (pay.paymentMethod) descParts.push(pay.paymentMethod);
-      descParts.push(`Tx: ${pay.transactionId}`);
-
-      db.upsertExpense({
-        id: expId,
-        date: pay.date,
-        type: 'ADS spent',
-        source: `Meta Ads (Paid) • ${sp.produit}`,
-        montant: sp.amountMad,
-        description: descParts.join(' • '),
-        produit: sp.produit === 'Général' || sp.produit === 'Non assigné' ? '' : sp.produit
-      });
-      upsertedCount++;
-    }
-  }
-
-  const metaAdsData = {
-    syncedAt: result.syncedAt,
-    range: result.range,
-    accounts: result.accounts,
-    campaigns: result.campaigns,
-    dailyRows: mergedDaily.slice(0, 1500),
-    paidPayments: mergedPayments.slice(0, 500),
-    tokenInfo: result.tokenInfo || settings.metaTokenInfo || null
-  };
-
-  db.updateSettings({
-    metaAdsData,
-    ...(result.tokenInfo ? { metaTokenInfo: result.tokenInfo } : {})
-  });
-  db.logAction('META_ADS_SYNC', `Sync Meta Ads (${result.range.since} → ${result.range.until}): ${result.campaigns.length} campagnes, ${mergedPayments.length} paiements PAID ventilés en ${upsertedCount} lignes produit dans Finances.`);
-
-  if (result.tokenInfo) {
-    checkMetaTokenAndNotify(result.tokenInfo).catch(() => {});
-  }
-
-  return {
-    ...result,
-    upsertedCount,
-    metaAdsData
-  };
-}
-
-async function checkMetaTokenAndNotify(prefetchedTokenInfo = null) {
-  const settings = db.getSettings();
-  const token = String(settings.metaAccessToken || '').trim();
-  if (!token) return null;
-
-  const tokenInfo = prefetchedTokenInfo || await metaAdsService.checkTokenStatus(settings);
-  if (tokenInfo) {
-    db.updateSettings({ metaTokenInfo: tokenInfo });
-  }
-
-  if (!tokenInfo || !['WARNING', 'CRITICAL', 'EXPIRED'].includes(tokenInfo.status)) {
-    return tokenInfo;
-  }
-
-  const phonesRaw = String(settings.dailyReportPhones || '').trim();
-  if (!phonesRaw) return tokenInfo;
-
-  const fingerprint = token.slice(-16);
-  const sentState = settings.metaTokenAlertsSent?.fingerprint === fingerprint
-    ? { ...settings.metaTokenAlertsSent }
-    : { fingerprint, sent7d: false, sent2d: false, sentExpired: false };
-
-  let alertKey = null;
-  let alertMsg = '';
-  const expDateFr = tokenInfo.expiresAt
-    ? new Date(tokenInfo.expiresAt).toLocaleDateString('fr-FR', { timeZone: 'Africa/Casablanca' })
-    : 'bientôt';
-
-  if (tokenInfo.status === 'EXPIRED' && !sentState.sentExpired) {
-    alertKey = 'sentExpired';
-    alertMsg =
-      `🔴 *تنبيه مهم — Meta Ads Token سالا!*\n\n` +
-      `الـ Token ديال Meta Ads (${tokenInfo.appName || 'ECO_SYSTEM'}) سالا ووقف Sync الأوتوماتيكي ديال المصاريف.\n\n` +
-      `🔄 *باش تجدّدو فـ 30 ثانية:*\n` +
-      `1. دخل لـ https://developers.facebook.com/apps/\n` +
-      `2. Marketing API → Tools → علم على ads_read → Get Token\n` +
-      `3. لصقو فـ Paramètres → 📣 Meta Ads API ودير Enregistrer.`;
-  } else if (tokenInfo.status === 'CRITICAL' && !sentState.sent2d) {
-    alertKey = 'sent2d';
-    alertMsg =
-      `🚨 *تنبيه — Meta Ads Token باقي ليه ${tokenInfo.daysRemaining} يوم فقط!*\n\n` +
-      `غيسالي نهار *${expDateFr}*.\n` +
-      `جدّدو من دابا باش ما يتوقفش Sync ديال المصاريف فـ Finances:\n` +
-      `👉 https://developers.facebook.com/apps/ (Marketing API → Tools → Get Token)`;
-  } else if (tokenInfo.status === 'WARNING' && !sentState.sent7d) {
-    alertKey = 'sent7d';
-    alertMsg =
-      `⚠️ *تذكير — Meta Ads Token قرب يسالي*\n\n` +
-      `باقي ليه *${tokenInfo.daysRemaining} أيام* (غيسالي نهار *${expDateFr}*).\n` +
-      `ملي تلقى دقيقة، جدّدو من Marketing API → Tools وحطو فـ Paramètres → 📣 Meta Ads API.`;
-  }
-
-  if (alertKey && alertMsg) {
-    const phones = phonesRaw.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
-    let anySent = false;
-    for (const phone of phones) {
-      try {
-        const waRes = await whatsappService.sendMessage(phone, alertMsg, settings);
-        if (waRes?.success) anySent = true;
-      } catch (e) {
-        console.error('Meta token WA alert error:', e.message);
-      }
-    }
-    if (anySent) {
-      sentState[alertKey] = true;
-      db.updateSettings({ metaTokenAlertsSent: sentState });
-      db.logAction('META_TOKEN_ALERT', `Alerte WhatsApp envoyée (${tokenInfo.status}, ${tokenInfo.daysRemaining}j restants).`);
-    }
-  }
-
-  return tokenInfo;
-}
-
-app.post('/api/meta-ads/test', async (req, res) => {
-  try {
-    const mergedSettings = { ...db.getSettings(), ...(req.body || {}) };
-    const result = await metaAdsService.testConnection(mergedSettings);
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-app.post('/api/meta-ads/sync', async (req, res) => {
-  try {
-    const { days, since, until, metaAccessToken, metaAdAccountIds, metaUsdRate, metaEurRate } = req.body || {};
-    const settingsOverride = {};
-    if (metaAccessToken !== undefined) settingsOverride.metaAccessToken = metaAccessToken;
-    if (metaAdAccountIds !== undefined) settingsOverride.metaAdAccountIds = metaAdAccountIds;
-    if (metaUsdRate !== undefined) settingsOverride.metaUsdRate = metaUsdRate;
-    if (metaEurRate !== undefined) settingsOverride.metaEurRate = metaEurRate;
-
-    const result = await syncMetaAdsToDb({ days: days || 30, since, until, settingsOverride });
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-app.get('/api/meta-ads/summary', (req, res) => {
-  try {
-    const settings = db.getSettings();
-    res.json({
-      success: true,
-      configured: Boolean(settings.metaAccessToken && settings.metaAdAccountIds),
-      data: settings.metaAdsData || null,
-      tokenInfo: settings.metaTokenInfo || settings.metaAdsData?.tokenInfo || null,
-      campaignProductMap: settings.metaCampaignProductMap || {}
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-app.get('/api/meta-ads/token-status', async (req, res) => {
-  try {
-    const tokenInfo = await checkMetaTokenAndNotify();
-    res.json({ success: true, tokenInfo });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-app.post('/api/meta-ads/map-product', (req, res) => {
-  try {
-    const { campaignId, produit } = req.body || {};
-    if (!campaignId) return res.status(400).json({ success: false, message: 'campaignId requis' });
-
-    const settings = db.getSettings();
-    const nextMap = { ...(settings.metaCampaignProductMap || {}) };
-    const cleanProd = String(produit || '').trim();
-    if (!cleanProd || cleanProd === 'Non assigné') {
-      delete nextMap[campaignId];
-    } else {
-      nextMap[campaignId] = cleanProd;
-    }
-
-    // Update cached metaAdsData immediately
-    const metaAdsData = settings.metaAdsData ? { ...settings.metaAdsData } : null;
-    if (metaAdsData) {
-      metaAdsData.campaigns = (metaAdsData.campaigns || []).map(c =>
-        c.campaignId === campaignId ? { ...c, produit: cleanProd || 'Non assigné' } : c
-      );
-      metaAdsData.dailyRows = (metaAdsData.dailyRows || []).map(r =>
-        r.campaignId === campaignId ? { ...r, produit: cleanProd || 'Non assigné' } : r
-      );
-    }
-
-    db.updateSettings({
-      metaCampaignProductMap: nextMap,
-      ...(metaAdsData ? { metaAdsData } : {})
-    });
-
-    // Re-split PAID Meta payments across products in Finances with updated mapping
-    if (metaAdsData && Array.isArray(metaAdsData.paidPayments) && metaAdsData.paidPayments.length > 0) {
-      for (const exp of [...db.getExpenses()]) {
-        if (String(exp.id || '').startsWith('meta_')) db.deleteExpense(exp.id);
-      }
-      const chrono = [...metaAdsData.paidPayments].sort((a, b) => String(a.eventTime || a.date).localeCompare(String(b.eventTime || b.date)));
-      const lastPayByAcc = {};
-      for (const pay of chrono) {
-        if (pay.status !== 'PAID' || pay.amountMad <= 0) continue;
-        const prevDate = lastPayByAcc[pay.accountId] || null;
-        lastPayByAcc[pay.accountId] = pay.date;
-        const splits = splitPaidPaymentByProduct(pay, prevDate, metaAdsData.dailyRows || []);
-        pay.productSplits = splits;
-        for (const sp of splits) {
-          const safeProdKey = String(sp.produit || 'GEN').replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 20) || 'GEN';
-          const descParts = [`Meta PAID • ${sp.produit}`];
-          if (splits.length > 1) descParts.push(`${sp.sharePct}% de ${pay.amountNative} ${pay.currency}`);
-          else if (pay.currency !== 'MAD') descParts.push(`${pay.amountNative} ${pay.currency}`);
-          if (pay.paymentMethod) descParts.push(pay.paymentMethod);
-          descParts.push(`Tx: ${pay.transactionId}`);
-          db.upsertExpense({
-            id: `${pay.id}_${safeProdKey}`,
-            date: pay.date,
-            type: 'ADS spent',
-            source: `Meta Ads (Paid) • ${sp.produit}`,
-            montant: sp.amountMad,
-            description: descParts.join(' • '),
-            produit: sp.produit === 'Général' || sp.produit === 'Non assigné' ? '' : sp.produit
-          });
-        }
-      }
-      db.updateSettings({ metaAdsData });
-    }
-
-    res.json({ success: true, campaignProductMap: nextMap, data: metaAdsData });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-// ─── 🕘 VERSION HISTORY & ROLLBACK (ADMIN ONLY, AUTO-PRUNED 10/15 DAYS) ───
-app.get('/api/versions', requireAdmin, (req, res) => {
-  try {
-    const pruned = versionHistoryService.pruneAll(db);
-    const settings = db.getSettings();
-    const revisions = (settings.versionHistory || []).map(r => {
-      const inferredOrigin = r.origin
-        || (String(r.actor || '').toLowerCase().includes('syst') || /webhook|sync|auto/i.test(String(r.summary || '')) ? 'auto' : 'manual');
-      return {
-        id: r.id,
-        timestamp: r.timestamp,
-        actor: r.actor,
-        origin: inferredOrigin,
-        entity: r.entity,
-        action: r.action,
-        entityId: r.entityId,
-        summary: r.summary,
-        changes: r.changes || [],
-        canRestore: Boolean(r.before || r.action === 'CREATE')
-      };
-    });
-    const snapshots = (settings.versionSnapshots || []).map(s => ({
-      id: s.id,
-      timestamp: s.timestamp,
-      actor: s.actor,
-      auto: s.auto,
-      label: s.label,
-      counts: s.counts || {}
-    }));
-    res.json({
-      success: true,
-      retentionDays: pruned.retentionDays,
-      revisions,
-      snapshots
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-app.post('/api/versions/retention', requireAdmin, (req, res) => {
-  try {
-    const days = Number(req.body?.retentionDays);
-    if (![7, 10, 15, 30].includes(days)) {
-      return res.status(400).json({ success: false, message: 'Durée invalide (7, 10, 15 ou 30 jours).' });
-    }
-    db.updateSettings({ versionRetentionDays: days });
-    const stats = versionHistoryService.pruneAll(db);
-    res.json({ success: true, ...stats, message: `Nettoyage automatique configuré sur ${days} jours.` });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-app.post('/api/versions/snapshot', requireAdmin, (req, res) => {
-  try {
-    const label = String(req.body?.label || '').trim() || 'Point de sauvegarde manuel';
-    const snap = versionHistoryService.createSnapshot(db, {
-      actor: getActorName(req),
-      label,
-      auto: false
-    });
-    res.json({
-      success: true,
-      snapshot: snap ? { id: snap.id, timestamp: snap.timestamp, actor: snap.actor, label: snap.label, counts: snap.counts } : null,
-      message: '📸 Point de sauvegarde créé avec succès !'
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-app.post('/api/versions/restore/:id', requireAdmin, (req, res) => {
-  try {
-    const revId = req.params.id;
-    const settings = db.getSettings();
-    const rev = (settings.versionHistory || []).find(r => r.id === revId);
-    if (!rev) return res.status(404).json({ success: false, message: 'Version introuvable ou expirée.' });
-
-    const actor = getActorName(req);
-    let restoredMsg = '';
-
-    if (rev.entity === 'inventory') {
-      if (rev.action === 'CREATE') {
-        db.deleteInventoryItem(rev.entityId);
-        restoredMsg = `Ajout annulé : ${rev.summary}`;
-      } else if (rev.action === 'DELETE' && rev.before) {
-        db.addInventoryItem(rev.before);
-        restoredMsg = `Article d'inventaire restauré : ${rev.before.produit} (${rev.before.variante || ''})`;
-      } else if (rev.action === 'UPDATE' && rev.before) {
-        const current = (db.data.inventory || []).find(i => i.id === rev.entityId);
-        if (current) {
-          db.updateInventoryItem(rev.entityId, rev.before);
-          versionHistoryService.recordRevision(db, {
-            actor,
-            entity: 'inventory',
-            action: 'UPDATE',
-            entityId: rev.entityId,
-            summary: `↩️ Restauration Stock : ${rev.before.produit} (${rev.before.variante || ''})`,
-            before: current,
-            after: rev.before
-          });
-        } else {
-          db.addInventoryItem(rev.before);
-        }
-        restoredMsg = `Stock restauré à l'état d'avant : ${rev.before.produit} (${rev.before.variante || ''})`;
-      }
-    } else if (rev.entity === 'order') {
-      if ((rev.action === 'DELETE' || rev.action === 'ORDER_TO_LEAD') && rev.before) {
-        const restoredOrder = db.addOrder(rev.before);
-        // If it had been moved to Leads (Réserve), clean up or re-link that lead
-        const movedLeadId = rev.after?.movedToLeadId;
-        if (movedLeadId) {
-          if (rev.after?.wasExistingLead) {
-            db.updateLead(movedLeadId, {
-              confirmation: 'Valider',
-              convertedOrderId: restoredOrder.id,
-              orderCode: restoredOrder.codeSuivi || null
-            });
-          } else {
-            db.deleteLead(movedLeadId);
-          }
-        }
-        restoredMsg = `Commande ${rev.before.codeSuivi || rev.entityId} restaurée dans Commandes !`;
-      } else if (rev.action === 'UPDATE' && rev.before) {
-        const current = db.getOrderById(rev.entityId);
-        if (current) {
-          db.updateOrder(rev.entityId, rev.before);
-          versionHistoryService.recordRevision(db, {
-            actor,
-            entity: 'order',
-            action: 'UPDATE',
-            entityId: rev.entityId,
-            summary: `↩️ Restauration Commande ${rev.before.codeSuivi || rev.entityId}`,
-            before: current,
-            after: rev.before
-          });
-        } else {
-          db.addOrder(rev.before);
-        }
-        restoredMsg = `Commande ${rev.before.codeSuivi || rev.entityId} restaurée à l'état précédent !`;
-      }
-    } else if (rev.entity === 'lead') {
-      if (rev.action === 'DELETE' && rev.before) {
-        db.addLead(rev.before);
-        restoredMsg = `Lead restauré : ${rev.before.nom || rev.before.telephone}`;
-      } else if (rev.action === 'UPDATE' && rev.before) {
-        const current = db.getLeadById(rev.entityId);
-        if (current) {
-          db.updateLead(rev.entityId, rev.before);
-          versionHistoryService.recordRevision(db, {
-            actor,
-            entity: 'lead',
-            action: 'UPDATE',
-            entityId: rev.entityId,
-            summary: `↩️ Restauration Lead : ${rev.before.nom || rev.entityId}`,
-            before: current,
-            after: rev.before
-          });
-        } else {
-          db.addLead(rev.before);
-        }
-        restoredMsg = `Lead ${rev.before.nom || ''} restauré à l'état précédent !`;
-      }
-    } else if (rev.entity === 'expense') {
-      if (rev.action === 'DELETE' && rev.before) {
-        db.upsertExpense(rev.before);
-        restoredMsg = `Transaction financière restaurée (${rev.before.montant} DH) !`;
-      }
-    } else {
-      return res.status(400).json({ success: false, message: 'Type de version non restaurable.' });
-    }
-
-    db.logAction('VERSION_RESTORE', `${actor} a restauré : ${restoredMsg}`);
-    res.json({ success: true, message: `↩️ ${restoredMsg}` });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-app.post('/api/versions/snapshot/:id/restore', requireAdmin, (req, res) => {
-  try {
-    const snapId = req.params.id;
-    const scope = String(req.body?.scope || 'inventory'); // 'inventory' | 'expenses'
-    const settings = db.getSettings();
-    const snap = (settings.versionSnapshots || []).find(s => s.id === snapId);
-    if (!snap || !snap.data) {
-      return res.status(404).json({ success: false, message: 'Point de sauvegarde introuvable.' });
-    }
-
-    const actor = getActorName(req);
-    // Safety net: snapshot current state before rolling back!
-    versionHistoryService.createSnapshot(db, {
-      actor,
-      label: `Auto-sauvegarde avant restauration (${snap.label})`,
-      auto: true
-    });
-
-    let count = 0;
-    if (scope === 'inventory' && Array.isArray(snap.data.inventory)) {
-      for (const item of snap.data.inventory) {
-        const exists = (db.data.inventory || []).find(i => i.id === item.id);
-        if (exists) db.updateInventoryItem(item.id, item);
-        else db.addInventoryItem(item);
-        count++;
-      }
-    } else if (scope === 'expenses' && Array.isArray(snap.data.expenses)) {
-      for (const exp of snap.data.expenses) {
-        db.upsertExpense(exp);
-        count++;
-      }
-    }
-
-    db.logAction('SNAPSHOT_RESTORE', `${actor} a restauré le snapshot "${snap.label}" (${scope}: ${count} éléments).`);
-    res.json({
-      success: true,
-      count,
-      message: `↩️ Snapshot "${snap.label}" restauré (${count} éléments dans ${scope === 'inventory' ? 'Inventaire' : 'Finances'}) ! Une sauvegarde de sécurité a été créée avant.`
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-// ─── 💾 FULL SYSTEM BACKUP EXPORT (ADMIN ONLY) ──────────────
-app.get('/api/backup/full', requireAdmin, (req, res) => {
-  try {
-    const leads = db.getLeads ? db.getLeads() : [];
-    const orders = db.getOrders ? db.getOrders() : [];
-    const inventory = db.getInventoryWithCalculations ? db.getInventoryWithCalculations() : (db.data.inventory || []);
-    const expenses = db.getExpenses ? db.getExpenses() : [];
-    const products = typeof db.getProducts === 'function' ? db.getProducts() : (db.data.products || []);
-    const users = typeof db.getUsers === 'function' ? db.getUsers(false) : [];
-
-    res.json({
-      success: true,
-      exportedAt: new Date().toISOString(),
-      counts: {
-        leads: leads.length,
-        orders: orders.length,
-        inventory: inventory.length,
-        expenses: expenses.length,
-        products: products.length,
-        users: users.length
-      },
-      data: {
-        leads,
-        orders,
-        inventory,
-        expenses,
-        products,
-        users
-      }
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
+registerVersionRoutes(app, { db, versionHistoryService, requireAdmin, getActorName });
 
 // ─── STATIC FRONTEND SERVING ────────────────────────────────
 const clientDist = path.resolve(__dirname, '..', 'client', 'dist');

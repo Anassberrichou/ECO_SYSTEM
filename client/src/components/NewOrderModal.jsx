@@ -49,7 +49,10 @@ export function NewOrderModal({ isOpen, onClose, onSave, inventory, cities }) {
 
     if (clean.length >= 9) {
       try {
-        const res = await fetch(`/api/clients/trust-score/${clean}`);
+        const token = localStorage.getItem('maberr_token');
+        const res = await fetch(`/api/clients/trust-score/${clean}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {}
+        });
         const data = await res.json();
         if (data.success) setTrustScore(data.data);
       } catch (e) {

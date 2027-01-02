@@ -879,7 +879,7 @@ export function OrdersTab({
                           {/* Print official Forcelog 100x100 PDF sticker OR standard delivery slip */}
                           {order.transporteur === 'forcelog' && order.maberrSent && order.codeSuivi ? (
                             <a
-                              href={`/api/forcelog/label/${encodeURIComponent(order.codeSuivi)}`}
+                              href={`/api/forcelog/label/${encodeURIComponent(order.codeSuivi)}?token=${encodeURIComponent(localStorage.getItem('maberr_token') || '')}`}
                               target="_blank"
                               rel="noopener noreferrer"
                               title="Imprimer Étiquette Officielle Forcelog (PDF 100×100 avec QR)"
