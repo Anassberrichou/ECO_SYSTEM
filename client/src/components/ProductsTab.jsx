@@ -23,6 +23,7 @@ import { ProductViewModal } from './ProductViewModal';
 import * as api from '../api';
 
 export function ProductsTab({ showToast, onProductSaved, currentUser }) {
+  const isAdmin = currentUser?.role === 'admin';
   const [products, setProducts] = useState([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -189,13 +190,15 @@ export function ProductsTab({ showToast, onProductSaved, currentUser }) {
           </p>
         </div>
 
-        <button
-          onClick={handleCreateProduct}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs shadow-md shadow-rose-600/20 transition-all cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Ajouter un produit</span>
-        </button>
+        {isAdmin && (
+          <button
+            onClick={handleCreateProduct}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs shadow-md shadow-rose-600/20 transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Ajouter un produit</span>
+          </button>
+        )}
       </div>
 
       {/* Top Dashboard Stat Cards */}
@@ -432,29 +435,33 @@ export function ProductsTab({ showToast, onProductSaved, currentUser }) {
                           <Eye className="w-4 h-4" />
                         </button>
 
-                        <button
-                          onClick={() => handleEditProduct(p)}
-                          title="Modifier"
-                          className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-all"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </button>
+                        {isAdmin && (
+                          <>
+                            <button
+                              onClick={() => handleEditProduct(p)}
+                              title="Modifier"
+                              className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-all"
+                            >
+                              <Edit className="w-4 h-4" />
+                            </button>
 
-                        <button
-                          onClick={() => handleToggleStatus(p.id, p.nom)}
-                          title={p.statut === 'Actif' ? 'Désactiver' : 'Activer'}
-                          className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg cursor-pointer transition-all"
-                        >
-                          <Power className="w-4 h-4" />
-                        </button>
+                            <button
+                              onClick={() => handleToggleStatus(p.id, p.nom)}
+                              title={p.statut === 'Actif' ? 'Désactiver' : 'Activer'}
+                              className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg cursor-pointer transition-all"
+                            >
+                              <Power className="w-4 h-4" />
+                            </button>
 
-                        <button
-                          onClick={() => handleDeleteProduct(p.id, p.nom)}
-                          title="Supprimer"
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-all"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                            <button
+                              onClick={() => handleDeleteProduct(p.id, p.nom)}
+                              title="Supprimer"
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer transition-all"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -509,7 +516,7 @@ export function ProductsTab({ showToast, onProductSaved, currentUser }) {
         isOpen={isViewModalOpen}
         onClose={() => setIsViewModalOpen(false)}
         product={selectedProduct}
-        onEdit={handleEditProduct}
+        onEdit={isAdmin ? handleEditProduct : null}
       />
     </div>
   );

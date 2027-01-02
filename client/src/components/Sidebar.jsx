@@ -48,6 +48,7 @@ export function Sidebar({
       id: 'returns',
       label: 'Retours',
       icon: RotateCcw,
+      adminOnly: true,
       badge: stuckReturnsCount > 0 ? undefined : (stats?.kpis?.returnedOrders || undefined),
       alertBadge: stuckReturnsCount > 0 ? stuckReturnsCount : null
     },

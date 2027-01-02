@@ -114,7 +114,7 @@ export function App() {
       return;
     }
     const isAdmin = currentUser.role === 'admin';
-    const effectiveTab = !isAdmin && ['dashboard', 'finance', 'meta_ads', 'team', 'settings', 'media'].includes(activeTab)
+    const effectiveTab = !isAdmin && ['dashboard', 'returns', 'finance', 'meta_ads', 'team', 'settings', 'media'].includes(activeTab)
       ? 'leads'
       : activeTab;
     const expectedPath = TAB_TO_PATH[effectiveTab] || (isAdmin ? '/dashboard' : '/leads');
@@ -781,7 +781,7 @@ export function App() {
   const isAdmin = currentUser.role === 'admin';
 
   // 3. Fallback tab for agents if activeTab is admin-only
-  const currentTab = !isAdmin && ['dashboard', 'finance', 'meta_ads', 'team', 'settings', 'media'].includes(activeTab)
+  const currentTab = !isAdmin && ['dashboard', 'returns', 'finance', 'meta_ads', 'team', 'settings', 'media'].includes(activeTab)
     ? 'leads'
     : activeTab;
 
@@ -877,7 +877,7 @@ export function App() {
           />
         )}
 
-        {currentTab === 'returns' && (
+        {isAdmin && currentTab === 'returns' && (
           <ReturnsTab
             orders={orders}
             onConfirmReturnReceived={handleConfirmReturnReceived}

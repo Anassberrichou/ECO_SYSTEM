@@ -56,13 +56,15 @@ export function ProductViewModal({ isOpen, onClose, product, onEdit }) {
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => { onClose(); onEdit(product); }}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-xl text-xs font-bold cursor-pointer"
-            >
-              <Edit className="w-3.5 h-3.5" />
-              <span>Modifier</span>
-            </button>
+            {onEdit && (
+              <button
+                onClick={() => { onClose(); onEdit(product); }}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                <Edit className="w-3.5 h-3.5" />
+                <span>Modifier</span>
+              </button>
+            )}
             <button
               onClick={onClose}
               className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"

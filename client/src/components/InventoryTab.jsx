@@ -58,8 +58,10 @@ export function InventoryTab({
   onSaveProductCode,
   onUpdateProduct,
   onDeleteProduct,
-  onOpenNewProductModal
+  onOpenNewProductModal,
+  currentUser
 }) {
+  const isAdmin = currentUser?.role === 'admin';
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'RUPTURE' | 'LOW' | 'OK' | 'RESERVE'
   const [productFilter, setProductFilter] = useState('ALL');
@@ -256,13 +258,15 @@ export function InventoryTab({
             <span>Export CSV</span>
           </button>
 
-          <button
-            onClick={onOpenNewProductModal}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs shadow-md shadow-amber-600/20 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Ajouter Produit / Pointures</span>
-          </button>
+          {isAdmin && (
+            <button
+              onClick={onOpenNewProductModal}
+              className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs shadow-md shadow-amber-600/20 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Ajouter Produit / Pointures</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -375,12 +379,14 @@ export function InventoryTab({
         <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center space-y-3">
           <Boxes className="w-10 h-10 text-slate-300 mx-auto" />
           <p className="text-sm font-bold text-slate-600">Aucun produit trouvé dans l'inventaire.</p>
-          <button
-            onClick={onOpenNewProductModal}
-            className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
-          >
-            + Ajouter votre premier produit
-          </button>
+          {isAdmin && (
+            <button
+              onClick={onOpenNewProductModal}
+              className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
+            >
+              + Ajouter votre premier produit
+            </button>
+          )}
         </div>
       ) : (
         /* Grouped Product Blocks (Table + Right Summary Sidebar like Google Sheet) */
@@ -396,8 +402,8 @@ export function InventoryTab({
                       {items.length} variante{items.length > 1 ? 's' : ''}
                     </span>
 
-                    {/* Per-product Order Code Prefix (e.g. ASI1 -> ASI2, ASI3...) */}
-                    {editingCodeProd === productName ? (
+                    {/* Per-product Order Code Prefix (Admin only edit) */}
+                    {isAdmin && editingCodeProd === productName ? (
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();
@@ -428,7 +434,7 @@ export function InventoryTab({
                           ✕
                         </button>
                       </form>
-                    ) : (
+                    ) : isAdmin ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -446,7 +452,11 @@ export function InventoryTab({
                           ? `🏷️ Code: ${productCodePrefixes[productName]}`
                           : '🏷️ + Code (ex: ASI1)'}
                       </button>
-                    )}
+                    ) : productCodePrefixes[productName] ? (
+                      <span className="text-[11px] px-2.5 py-0.5 rounded-full font-mono font-bold bg-amber-400/90 text-slate-900">
+                        🏷️ Code: {productCodePrefixes[productName]}
+                      </span>
+                    ) : null}
                   </div>
                   <span className="text-xs font-bold text-amber-300">
                     Restant: {summary.restQty} • Sortie: {summary.sortieQty}
@@ -533,29 +543,33 @@ export function InventoryTab({
                               </span>
                             </td>
                             <td className="py-2 px-3 text-right whitespace-nowrap">
-                              <div className="flex items-center justify-end gap-1">
-                                <button
-                                  onClick={() => { setRestockItem(item); setRestockQty(5); }}
-                                  title="Réapprovisionner (+ stock)"
-                                  className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 cursor-pointer"
-                                >
-                                  <PackagePlus className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  onClick={() => setEditingItem({ ...item })}
-                                  title="Modifier"
-                                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-600 hover:text-amber-700 cursor-pointer"
-                                >
-                                  <Edit2 className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  onClick={() => onDeleteProduct(item.id)}
-                                  title="Supprimer"
-                                  className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
+                              {isAdmin ? (
+                                <div className="flex items-center justify-end gap-1">
+                                  <button
+                                    onClick={() => { setRestockItem(item); setRestockQty(5); }}
+                                    title="Réapprovisionner (+ stock)"
+                                    className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 cursor-pointer"
+                                  >
+                                    <PackagePlus className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={() => setEditingItem({ ...item })}
+                                    title="Modifier"
+                                    className="p-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-600 hover:text-amber-700 cursor-pointer"
+                                  >
+                                    <Edit2 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={() => onDeleteProduct(item.id)}
+                                    title="Supprimer"
+                                    className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[10px] font-bold text-slate-400">Lecture seule</span>
+                              )}
                             </td>
                           </tr>
                         );
@@ -581,26 +595,28 @@ export function InventoryTab({
                             </span>
                             <span className="text-xs font-bold text-slate-700">{item.prixVente} DH</span>
                           </div>
-                          <div className="flex items-center gap-1">
-                            <button
-                              onClick={() => { setRestockItem(item); setRestockQty(5); }}
-                              className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700"
-                            >
-                              <PackagePlus className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => setEditingItem({ ...item })}
-                              className="p-1.5 rounded-lg bg-slate-100 text-slate-600"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => onDeleteProduct(item.id)}
-                              className="p-1.5 rounded-lg bg-rose-50 text-rose-600"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
+                          {isAdmin && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() => { setRestockItem(item); setRestockQty(5); }}
+                                className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700"
+                              >
+                                <PackagePlus className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => setEditingItem({ ...item })}
+                                className="p-1.5 rounded-lg bg-slate-100 text-slate-600"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => onDeleteProduct(item.id)}
+                                className="p-1.5 rounded-lg bg-rose-50 text-rose-600"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
                         </div>
                         <div className="grid grid-cols-5 gap-1 text-center text-[10px]">
                           <div className="bg-slate-50 rounded-lg py-1">

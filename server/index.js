@@ -962,7 +962,7 @@ function isOrderStatusLocked(order) {
 }
 
 // Confirm physical return receipt ("Reçu par client") and lock status permanently
-app.post('/api/orders/:id/confirm-return-received', requireAuth, (req, res) => {
+app.post('/api/orders/:id/confirm-return-received', requireAdmin, (req, res) => {
   try {
     const order = db.getOrderById(req.params.id);
     if (!order) return res.status(404).json({ success: false, message: 'Commande introuvable.' });
@@ -1033,7 +1033,7 @@ function findOriginalOrderForExchange(exchangeOrder, allOrders) {
 }
 
 // Confirm receipt of an exchanged OLD item ("Échange récupéré") -> add OLD variant back to Stock Restant
-app.post('/api/returns/exchange/:orderId/receive', requireAuth, (req, res) => {
+app.post('/api/returns/exchange/:orderId/receive', requireAdmin, (req, res) => {
   try {
     const order = db.getOrderById(req.params.orderId);
     if (!order) return res.status(404).json({ success: false, message: 'Commande introuvable.' });
@@ -1105,7 +1105,7 @@ app.post('/api/returns/exchange/:orderId/receive', requireAuth, (req, res) => {
 });
 
 // Scan a returned parcel barcode/QR code -> confirm "Reçu par client", lock status, return to Stock Restant
-app.post('/api/returns/scan', requireAuth, (req, res) => {
+app.post('/api/returns/scan', requireAdmin, (req, res) => {
   try {
     const rawCode = String(req.body?.code || '').trim();
     if (!rawCode) {
@@ -1267,7 +1267,7 @@ app.post('/api/returns/scan', requireAuth, (req, res) => {
 });
 
 // Undo a scanned/confirmed return in case of mistake
-app.post('/api/returns/scan/:orderId/undo', requireAuth, (req, res) => {
+app.post('/api/returns/scan/:orderId/undo', requireAdmin, (req, res) => {
   try {
     const order = db.getOrderById(req.params.orderId);
     if (!order) return res.status(404).json({ success: false, message: 'Commande introuvable.' });
@@ -1741,7 +1741,7 @@ app.get('/api/inventory', (req, res) => {
   res.json({ success: true, data: items });
 });
 
-app.post('/api/inventory', (req, res) => {
+app.post('/api/inventory', requireAdmin, (req, res) => {
   try {
     const item = db.addInventoryItem(req.body);
     versionHistoryService.recordRevision(db, {
@@ -1761,7 +1761,7 @@ app.post('/api/inventory', (req, res) => {
   }
 });
 
-app.post('/api/inventory/batch', (req, res) => {
+app.post('/api/inventory/batch', requireAdmin, (req, res) => {
   try {
     const items = Array.isArray(req.body?.items) ? req.body.items : [];
     if (items.length === 0) return res.status(400).json({ success: false, message: 'Aucun article fourni' });
@@ -1772,7 +1772,7 @@ app.post('/api/inventory/batch', (req, res) => {
   }
 });
 
-app.put('/api/inventory/:id', (req, res) => {
+app.put('/api/inventory/:id', requireAdmin, (req, res) => {
   const oldItem = (db.data.inventory || []).find(i => i.id === req.params.id);
   const item = db.updateInventoryItem(req.params.id, req.body);
   if (!item) return res.status(404).json({ success: false, message: "Produit introuvable" });
@@ -1792,7 +1792,7 @@ app.put('/api/inventory/:id', (req, res) => {
   res.json({ success: true, data: item });
 });
 
-app.delete('/api/inventory/:id', (req, res) => {
+app.delete('/api/inventory/:id', requireAdmin, (req, res) => {
   const oldItem = (db.data.inventory || []).find(i => i.id === req.params.id);
   const success = db.deleteInventoryItem(req.params.id);
   if (success && oldItem) {
@@ -2147,7 +2147,7 @@ app.get('/api/products/:id', (req, res) => {
   }
 });
 
-app.post('/api/products', (req, res) => {
+app.post('/api/products', requireAdmin, (req, res) => {
   try {
     const newProduct = db.addProduct(req.body);
     const stats = db.getProductsStats();
@@ -2157,7 +2157,7 @@ app.post('/api/products', (req, res) => {
   }
 });
 
-app.put('/api/products/:id', (req, res) => {
+app.put('/api/products/:id', requireAdmin, (req, res) => {
   try {
     const updated = db.updateProduct(req.params.id, req.body);
     if (!updated) return res.status(404).json({ success: false, message: 'Produit introuvable' });
@@ -2168,7 +2168,7 @@ app.put('/api/products/:id', (req, res) => {
   }
 });
 
-app.patch('/api/products/:id/toggle-status', (req, res) => {
+app.patch('/api/products/:id/toggle-status', requireAdmin, (req, res) => {
   try {
     const updated = db.toggleProductStatus(req.params.id);
     if (!updated) return res.status(404).json({ success: false, message: 'Produit introuvable' });
@@ -2179,7 +2179,7 @@ app.patch('/api/products/:id/toggle-status', (req, res) => {
   }
 });
 
-app.delete('/api/products/:id', (req, res) => {
+app.delete('/api/products/:id', requireAdmin, (req, res) => {
   try {
     const success = db.deleteProduct(req.params.id);
     const stats = db.getProductsStats();
