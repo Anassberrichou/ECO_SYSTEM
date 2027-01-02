@@ -4,6 +4,7 @@ import { LoginPage } from './components/LoginPage';
 
 // Code-split heavy tabs so agents/mobile download only what they open
 const DashboardTab = lazy(() => import('./components/DashboardTab').then(m => ({ default: m.DashboardTab })));
+const AiAdvisorTab = lazy(() => import('./components/AiAdvisorTab').then(m => ({ default: m.AiAdvisorTab })));
 const AgentDashboardTab = lazy(() => import('./components/AgentDashboardTab').then(m => ({ default: m.AgentDashboardTab })));
 const LeadsTab = lazy(() => import('./components/LeadsTab').then(m => ({ default: m.LeadsTab })));
 const OrdersTab = lazy(() => import('./components/OrdersTab').then(m => ({ default: m.OrdersTab })));
@@ -32,6 +33,7 @@ import * as api from './api';
 
 const TAB_TO_PATH = {
   dashboard: '/dashboard',
+  ai_advisor: '/ai-advisor',
   leads: '/leads',
   orders: '/commandes',
   bons: '/bons',
@@ -48,6 +50,8 @@ const TAB_TO_PATH = {
 
 const PATH_TO_TAB = {
   '/dashboard': 'dashboard',
+  '/ai-advisor': 'ai_advisor',
+  '/ai': 'ai_advisor',
   '/leads': 'leads',
   '/commandes': 'orders',
   '/orders': 'orders',
@@ -117,7 +121,7 @@ export function App() {
       return;
     }
     const isAdmin = currentUser.role === 'admin';
-    const effectiveTab = !isAdmin && ['returns', 'finance', 'meta_ads', 'team', 'settings', 'media'].includes(activeTab)
+    const effectiveTab = !isAdmin && ['returns', 'finance', 'meta_ads', 'team', 'settings', 'media', 'ai_advisor'].includes(activeTab)
       ? 'leads'
       : activeTab;
     const expectedPath = TAB_TO_PATH[effectiveTab] || (isAdmin ? '/dashboard' : '/leads');
@@ -137,6 +141,7 @@ export function App() {
   const [mediaData, setMediaData] = useState([]);
   const [productAlbums, setProductAlbums] = useState([]);
   const [mediaStats, setMediaStats] = useState({});
+  const [aiCriticalCount, setAiCriticalCount] = useState(0);
 
   // Loading States
   const [loading, setLoading] = useState(false);
@@ -239,6 +244,11 @@ export function App() {
       if (leadsRes.success) setLeads(leadsRes.data);
       if (ordersRes.success) setOrders(ordersRes.data);
       if (invRes.success) setInventory(invRes.data);
+      if (currentUser?.role === 'admin') {
+        api.fetchAiOverview(30).then(r => {
+          if (r?.success && r?.data?.counts) setAiCriticalCount(r.data.counts.critical || 0);
+        }).catch(() => {});
+      }
     } catch {
       // Ignore transient network blips during background refresh
     }
@@ -297,6 +307,11 @@ export function App() {
       if (leadsRes.success) setLeads(leadsRes.data);
       if (ordersRes.success) setOrders(ordersRes.data);
       if (invRes.success) setInventory(invRes.data);
+      if (currentUser?.role === 'admin') {
+        api.fetchAiOverview(30).then(r => {
+          if (r?.success && r?.data?.counts) setAiCriticalCount(r.data.counts.critical || 0);
+        }).catch(() => {});
+      }
       if (teamRes.success) setTeam(teamRes.data);
       if (settRes.success) setSettings(settRes.data);
       if (citiesRes.success) setCities(citiesRes.data);
@@ -305,6 +320,9 @@ export function App() {
         setProductAlbums(mediaRes.productAlbums || []);
         setMediaStats(mediaRes.stats || {});
       }
+      api.fetchAiOverview(30).then(r => {
+        if (r?.success && r?.data?.counts) setAiCriticalCount(r.data.counts.critical || 0);
+      }).catch(() => {});
     } catch (e) {
       console.error('Error fetching data:', e);
       showToast('error', 'Erreur de connexion avec le serveur');
@@ -785,7 +803,7 @@ export function App() {
   const isAdmin = currentUser.role === 'admin';
 
   // 3. Fallback tab for agents if activeTab is admin-only
-  const currentTab = !isAdmin && ['returns', 'finance', 'meta_ads', 'team', 'settings', 'media'].includes(activeTab)
+  const currentTab = !isAdmin && ['returns', 'finance', 'meta_ads', 'team', 'settings', 'media', 'ai_advisor'].includes(activeTab)
     ? 'leads'
     : activeTab;
 
@@ -797,6 +815,7 @@ export function App() {
         setActiveTab={setActiveTab}
         stats={stats}
         stuckReturnsCount={stuckReturnRequested.length + carrierUnscannedReturns.length}
+        aiCriticalCount={aiCriticalCount}
         onSyncAll={handleSyncAllMaberr}
         syncing={syncing}
         onOpenImportModal={() => setIsImportModalOpen(true)}
@@ -833,6 +852,14 @@ export function App() {
             sendingMaberr={sendingMaberr}
             syncing={syncing}
             onOpenImportModal={() => setIsImportModalOpen(true)}
+          />
+        )}
+
+        {isAdmin && currentTab === 'ai_advisor' && (
+          <AiAdvisorTab
+            onNavigate={(tab) => setActiveTab(tab)}
+            onShowToast={showToast}
+            onCountsChange={(count) => setAiCriticalCount(count)}
           />
         )}
 

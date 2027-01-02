@@ -6,6 +6,7 @@ const maberrService = require('./services/maberrService');
 const forcelogService = require('./services/forcelogService');
 const metaAdsService = require('./services/metaAdsService');
 const versionHistoryService = require('./services/versionHistoryService');
+const aiAdvisorService = require('./services/aiAdvisorService');
 const whatsappService = require('./services/whatsappService');
 const webhookService = require('./services/webhookService');
 const googleSheetSyncService = require('./services/googleSheetSyncService');
@@ -14,6 +15,7 @@ const { createAuthMiddleware } = require('./middleware/auth');
 const { registerMetaAdsRoutes } = require('./routes/metaAds');
 const { registerVersionRoutes } = require('./routes/versions');
 const { registerSmartRelanceRoutes } = require('./routes/smartRelance');
+const { registerAiAdvisorRoutes } = require('./routes/aiAdvisor');
 const {
   MABERR_STATUS_LABELS,
   MABERR_STATUS_COLORS,
@@ -2324,6 +2326,7 @@ const { syncMetaAdsToDb, checkMetaTokenAndNotify } = registerMetaAdsRoutes(app, 
   requireAdmin
 });
 registerVersionRoutes(app, { db, versionHistoryService, requireAdmin, getActorName });
+registerAiAdvisorRoutes(app, { db, aiAdvisorService, whatsappService, requireAdmin });
 
 // ─── STATIC FRONTEND SERVING ────────────────────────────────
 const clientDist = path.resolve(__dirname, '..', 'client', 'dist');
@@ -2358,11 +2361,44 @@ setInterval(async () => {
       lastDailyReportSentDate = casaDate;
       console.log(`📲 Envoi automatique du rapport quotidien WhatsApp (${casaDate} ${casaTime})...`);
       await sendDailyWhatsAppReport(settings);
+      if (settings.aiDailyWhatsappEnabled) {
+        await aiAdvisorService.sendAiWhatsAppDigest(db, whatsappService, { mode: 'daily' }).catch(e => {
+          console.error('AI daily WhatsApp digest error:', e.message);
+        });
+      }
     }
   } catch (e) {
     console.error('Daily WA report scheduler error:', e.message);
   }
 }, 60 * 1000);
+
+// Periodic AI Advisor critical-alert WhatsApp check (every 60 minutes, only sends NEW critical IDs)
+setInterval(async () => {
+  try {
+    const settings = db.getSettings();
+    if (!settings.aiCriticalWhatsappEnabled || !String(settings.dailyReportPhones || '').trim()) return;
+    const analysis = aiAdvisorService.analyzeBusiness(db, { periodDays: 30 });
+    const criticalIds = analysis.decisions
+      .filter(d => d.status === 'pending' && d.priority === 'critical')
+      .map(d => d.id);
+    const alreadyNotified = new Set(Array.isArray(settings.aiNotifiedCriticalIds) ? settings.aiNotifiedCriticalIds : []);
+    const newIds = criticalIds.filter(id => !alreadyNotified.has(id));
+    if (newIds.length > 0) {
+      const waRes = await aiAdvisorService.sendAiWhatsAppDigest(db, whatsappService, {
+        mode: 'critical',
+        onlyIds: newIds
+      });
+      if (waRes?.success) {
+        db.updateSettings({ aiNotifiedCriticalIds: criticalIds.slice(0, 100) });
+      }
+    } else if (criticalIds.length !== alreadyNotified.size) {
+      // Keep notified set synced when alerts are resolved
+      db.updateSettings({ aiNotifiedCriticalIds: criticalIds.slice(0, 100) });
+    }
+  } catch (e) {
+    console.error('AI critical alert scheduler error:', e.message);
+  }
+}, 60 * 60 * 1000);
 
 // Periodic Meta Ads auto-sync every 60 minutes if enabled
 setInterval(async () => {

@@ -651,6 +651,57 @@ export async function mapMetaCampaignProduct(campaignId, produit) {
   return res.json();
 }
 
+// ─── 🤖 AI ADVISOR & DECISION CENTER (ADMIN ONLY) ─────────────
+export async function fetchAiOverview(days = 30) {
+  const res = await authFetch(`${API_BASE}/ai/overview?days=${encodeURIComponent(days)}`);
+  return res.json();
+}
+
+export async function updateAiDecisionStatus(id, status) {
+  const res = await authFetch(`${API_BASE}/ai/decisions/${encodeURIComponent(id)}/status`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+  });
+  return res.json();
+}
+
+export async function generateAiBriefing(payload = {}) {
+  const res = await authFetch(`${API_BASE}/ai/briefing`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function sendAiChatMessage(payload = {}) {
+  const res = await authFetch(`${API_BASE}/ai/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return res.json();
+}
+
+export async function testGeminiApi(apiKey) {
+  const res = await authFetch(`${API_BASE}/ai/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ apiKey }),
+  });
+  return res.json();
+}
+
+export async function sendAiWhatsAppDigestNow(mode = 'daily') {
+  const res = await authFetch(`${API_BASE}/ai/whatsapp-digest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode }),
+  });
+  return res.json();
+}
+
 // ─── 👟 PRODUITS (PRODUCTS MANAGEMENT) ────────────────────────
 export async function fetchProducts() {
   const res = await authFetch(`${API_BASE}/products`);

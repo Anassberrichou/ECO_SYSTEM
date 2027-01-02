@@ -37,6 +37,7 @@ import {
   sendDailyWhatsAppReportNow,
   testMetaAdsConnection,
   syncMetaAds,
+  testGeminiApi,
   getAuthToken
 } from '../api';
 import { HistoricalImportSection } from './HistoricalImportSection';
@@ -53,6 +54,9 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
   const [metaTestResult, setMetaTestResult] = useState(null);
   const [syncingMeta, setSyncingMeta] = useState(false);
   const [showMetaToken, setShowMetaToken] = useState(false);
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [testingGemini, setTestingGemini] = useState(false);
+  const [geminiTestResult, setGeminiTestResult] = useState(null);
   const [sendingDailyReport, setSendingDailyReport] = useState(false);
 
   // WhatsApp Gateway states
@@ -514,6 +518,109 @@ export function SettingsTab({ settings, onSaveSettings, onShowToast, onDataImpor
       {/* SUB-TAB 1: YOUCAN & SHOPIFY INTEGRATIONS */}
       {activeSubTab === 'integrations' && (
         <div className="space-y-6">
+          {/* 🤖 Assistant AI (Gemini) Configuration */}
+          <div className="bg-white rounded-2xl border border-indigo-200/80 p-5 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-indigo-600" />
+                  🤖 Assistant AI (Gemini)
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Analyse vos données, génère le plan de décisions quotidien et répond à vos questions en Darija/Français.
+                </p>
+              </div>
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 hover:underline"
+              >
+                <span>Obtenir une clé gratuite (Google AI Studio)</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <input
+                  type={showGeminiKey ? 'text' : 'password'}
+                  placeholder="Collez votre GEMINI_API_KEY (AIza...)"
+                  value={formData.geminiApiKey || ''}
+                  onChange={(e) => setFormData({ ...formData, geminiApiKey: e.target.value })}
+                  className="w-full px-3 py-2 pr-10 text-xs rounded-xl border border-slate-200 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowGeminiKey(!showGeminiKey)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  {showGeminiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={testingGemini}
+                onClick={async () => {
+                  setTestingGemini(true);
+                  setGeminiTestResult(null);
+                  try {
+                    const res = await testGeminiApi(formData.geminiApiKey);
+                    setGeminiTestResult(res);
+                    onShowToast(res.success ? 'success' : 'error', res.message || 'Erreur test Gemini');
+                  } catch {
+                    setGeminiTestResult({ success: false, message: 'Erreur réseau lors du test.' });
+                  } finally {
+                    setTestingGemini(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {testingGemini ? 'Test...' : '🧪 Tester Gemini'}
+              </button>
+            </div>
+
+            {geminiTestResult && (
+              <div className={`p-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 ${
+                geminiTestResult.success ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'
+              }`}>
+                {geminiTestResult.success ? <CheckCircle className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+                <span>{geminiTestResult.message}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 cursor-pointer text-xs">
+                <input
+                  type="checkbox"
+                  checked={Boolean(formData.aiCriticalWhatsappEnabled)}
+                  onChange={(e) => setFormData({ ...formData, aiCriticalWhatsappEnabled: e.target.checked })}
+                  className="mt-0.5 rounded text-indigo-600 w-4 h-4 cursor-pointer"
+                />
+                <span>
+                  <strong className="text-slate-900 block">📲 Alertes Critiques AI sur WhatsApp</strong>
+                  <span className="text-[11px] text-slate-500">Envoie une alerte dès qu'un problème urgent apparaît (Pub déficitaire, rupture stock, retours).</span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 cursor-pointer text-xs">
+                <input
+                  type="checkbox"
+                  checked={Boolean(formData.aiDailyWhatsappEnabled)}
+                  onChange={(e) => setFormData({ ...formData, aiDailyWhatsappEnabled: e.target.checked })}
+                  className="mt-0.5 rounded text-indigo-600 w-4 h-4 cursor-pointer"
+                />
+                <span>
+                  <strong className="text-slate-900 block">📋 Plan de Décisions Quotidien AI</strong>
+                  <span className="text-[11px] text-slate-500">Envoyé chaque jour avec votre rapport quotidien aux numéros configurés dans WhatsApp.</span>
+                </span>
+              </label>
+            </div>
+            <p className="text-[10px] text-slate-400">
+              💡 Le radar local fonctionne 24/7 même sans clé API. Cliquez sur <strong>Enregistrer les paramètres</strong> après modification.
+            </p>
+          </div>
+
           {/* General Automation Preferences */}
           <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
             <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">

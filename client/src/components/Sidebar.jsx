@@ -22,7 +22,8 @@ import {
   Zap,
   RotateCcw,
   FileText,
-  Megaphone
+  Megaphone,
+  Bot
 } from 'lucide-react';
 
 export function Sidebar({
@@ -30,6 +31,7 @@ export function Sidebar({
   setActiveTab,
   stats,
   stuckReturnsCount = 0,
+  aiCriticalCount = 0,
   onSyncAll,
   syncing,
   onOpenImportModal,
@@ -41,6 +43,14 @@ export function Sidebar({
 
   const allTabs = [
     { id: 'dashboard', label: isAdmin ? 'Dashboard' : 'Espace Agent', icon: isAdmin ? LayoutDashboard : Headphones },
+    {
+      id: 'ai_advisor',
+      label: 'AI Advisor',
+      icon: Bot,
+      adminOnly: true,
+      badge: aiCriticalCount > 0 ? undefined : 'AI',
+      alertBadge: aiCriticalCount > 0 ? aiCriticalCount : null
+    },
     { id: 'leads', label: 'Leads', icon: Users, badge: stats?.kpis?.totalLeads },
     { id: 'orders', label: 'Commandes', icon: PackageCheck, badge: stats?.kpis?.totalOrders },
     { id: 'bons', label: 'Gestion des Bons', icon: FileText },

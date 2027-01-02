@@ -2,6 +2,7 @@ const assert = require('assert');
 const { createAuthMiddleware } = require('../middleware/auth');
 const { parseLeadMessage } = require('../services/leadParser');
 const versionHistoryService = require('../services/versionHistoryService');
+const aiAdvisorService = require('../services/aiAdvisorService');
 
 let passed = 0;
 function test(name, fn) {
@@ -72,7 +73,7 @@ const adminToken = auth.createSessionToken(adminUser);
 const agentToken = auth.createSessionToken(agentAsics);
 
 // ─── 1. Security: apiAuthGate ───────────────────────────────────────────────
-for (const path of ['/settings', '/orders', '/leads', '/expenses', '/meta-ads/summary']) {
+for (const path of ['/settings', '/orders', '/leads', '/expenses', '/meta-ads/summary', '/ai/overview']) {
   test(`apiAuthGate blocks unauthenticated GET /api${path} with 401`, () => {
     const req = { method: 'GET', path, headers: {}, query: {} };
     const res = makeMockRes();
@@ -225,6 +226,59 @@ test('versionHistoryService records manual/auto, ORDER_TO_LEAD, prunes expired &
 
   const snap = versionHistoryService.createSnapshot(mockDb, { actor: 'Anass', label: 'Unit Test Snap' });
   assert.strictEqual(snap.counts.inventory, 1);
+});
+
+// ─── 6. AI Advisor & Decision Engine ────────────────────────────────────────
+test('requireAdmin blocks Agent token on GET /api/ai/overview with 403', () => {
+  const req = { method: 'GET', path: '/ai/overview', headers: { authorization: `Bearer ${agentToken}` }, query: {} };
+  const res = makeMockRes();
+  let nextCalled = false;
+  auth.requireAdmin(req, res, () => { nextCalled = true; });
+  assert.strictEqual(nextCalled, false);
+  assert.strictEqual(res.statusCode, 403);
+});
+
+test('aiAdvisorService.analyzeBusiness detects burning ad, low stock, unscanned return & stuck return', () => {
+  const nowIso = new Date().toISOString();
+  const fiveDaysAgoIso = new Date(Date.now() - 5 * 86400000).toISOString();
+  const aiMockDb = {
+    getSettings: () => ({
+      defaultDeliveryFee: 35,
+      aiDecisionStates: {
+        'returns-unscanned-recu-client': { status: 'applied', updatedAt: nowIso }
+      },
+      metaAdsData: {
+        campaigns: [
+          { campaignId: 'c_burn', campaignName: 'ASICS Burn Test', produit: 'ASICS', spendMad: 420, status: 'ACTIVE' }
+        ],
+        dailyRows: [
+          { date: nowIso.slice(0, 10), campaignId: 'c_burn', campaignName: 'ASICS Burn Test', produit: 'ASICS', spendMad: 420, results: 5 }
+        ]
+      }
+    }),
+    getOrders: () => [
+      { id: 'o1', date: nowIso, produit: 'ASICS', variante: 'Rouge/42', prix: 440, statut: 'RECU_PAR_CLIENT', statutLabel: 'Reçu par client', trackingHistory: [] },
+      { id: 'o2', date: fiveDaysAgoIso, produit: 'RMAX', variante: 'Noir/40', prix: 380, statut: 'RETURN_REQUESTED', statutLabel: 'Demande de retour', trackingHistory: [{ status: 'RETURN_REQUESTED', date: fiveDaysAgoIso }] }
+    ],
+    getLeads: () => [
+      { id: 'l1', date: nowIso, produit: 'ASICS', variante: 'Rouge/42', confirmation: 'Réserve', quantite: 2 }
+    ],
+    getInventory: () => [
+      { id: 'i1', produit: 'ASICS', variante: 'Rouge/42', stockActuel: 2, prixVente: 440, coutAchat: 240, leadsReserve: 2 },
+      { id: 'i2', produit: 'RMAX', variante: 'Noir/40', stockActuel: 0, prixVente: 380, coutAchat: 200, leadsReserve: 1 }
+    ],
+    getExpenses: () => [],
+    getUsers: () => [agentAsics]
+  };
+
+  const result = aiAdvisorService.analyzeBusiness(aiMockDb, { periodDays: 30 });
+  assert.ok(result.healthScore >= 0 && result.healthScore <= 100);
+  assert.ok(result.decisions.some(d => d.decisionType === 'STOP_OR_REDUCE_AD'), 'Should flag burning ad');
+  assert.ok(result.decisions.some(d => d.decisionType === 'RESTOCK_NOW'), 'Should flag low/OOS stock');
+  const unscanned = result.decisions.find(d => d.decisionType === 'SCAN_RETURNS');
+  assert.ok(unscanned, 'Should detect unscanned RECU_PAR_CLIENT return');
+  assert.strictEqual(unscanned.status, 'applied', 'Should preserve saved decision state');
+  assert.ok(result.decisions.some(d => d.decisionType === 'FOLLOW_UP_RETURNS'), 'Should detect stuck RETURN_REQUESTED > 3d');
 });
 
 console.log(`\n🎉 ${passed} tests passed!`);
